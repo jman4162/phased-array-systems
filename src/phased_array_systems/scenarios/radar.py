@@ -131,7 +131,11 @@ class RadarDetectionScenario(ScenarioBase):
     mti_n_pulse: int | None = Field(
         default=None,
         ge=2,
-        description="Binomial MTI canceller length (2=two-pulse, 3=three-pulse); needs prf_hz",
+        description=(
+            "Binomial MTI canceller length (2=two-pulse, 3=three-pulse); needs prf_hz. "
+            "Upper-bounded by the improvement-factor model's validated domain "
+            "(MAX_VALIDATED_N_PULSE); real cancellers are 2 to 4 pulses"
+        ),
     )
     clutter_velocity_std_ms: float = Field(
         default=0.322,
@@ -201,6 +205,16 @@ class RadarDetectionScenario(ScenarioBase):
         """
         if self.mti_n_pulse is None:
             return self
+        # Deferred: models.radar imports this module back through equation.py.
+        from phased_array_systems.models.radar.mti import MAX_VALIDATED_N_PULSE
+
+        if self.mti_n_pulse > MAX_VALIDATED_N_PULSE:
+            raise ValueError(
+                f"mti_n_pulse ({self.mti_n_pulse}) exceeds {MAX_VALIDATED_N_PULSE}, the largest "
+                "canceller the improvement-factor numerics are validated for: above it the "
+                "residue evaluation cancels and reports a spurious out-of-range error. Real "
+                "binomial cancellers are 2 to 4 pulses"
+            )
         if self.prf_hz is None:
             raise ValueError(
                 "mti_n_pulse requires prf_hz: the clutter spectrum is only "

@@ -5,7 +5,7 @@ All notable changes to phased-array-systems will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.15.0] - 2026-12-05
 
 ### Fixed
 
@@ -105,7 +105,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   44% at 60 degrees, and so reported an optimistic frame time and
   `timeline_occupancy`.
 
+- `mti_target_nulled`, true when the canceller removes the target along with
+  the clutter. `mti_target_gain` is *exactly* zero at zero Doppler and at every
+  blind speed, so the improvement factor is zero there and its log is -inf.
+  That is the right limit and an unusable metric: it serialized as
+  `-Infinity`, which no strict JSON reader accepts, and it reached
+  `range_sigma_m` as a zero linear SNR, aborting the case with "snr_db must
+  give positive linear SNR" whenever `target_accel_max_ms2` was also set. A
+  zero radial velocity is an ordinary crossing target, not just the
+  blind-speed corner. The improvement factor is now floored at
+  `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB), symmetric with the ceiling added above.
+
 ### Changed
+
+- `mti_n_pulse` is bounded at `MAX_VALIDATED_N_PULSE` (8), the largest
+  canceller the improvement-factor numerics are validated for. `SERIES_MAX_U`
+  is not N-aware, so above the switchover the `expm1` form still cancels once
+  C(2N-2, N-1) outgrows the residue: at N = 24 and sigma_omega = 0.1 the
+  residue evaluates to -1.4e-4 against a true 1e-18 and the caller is told
+  their input is out of range. Real binomial cancellers are 2 to 4 pulses, so
+  the domain is bounded rather than the branch made N-aware. The two
+  `# pragma: no cover - unreachable` markers on that guard were wrong and are
+  gone.
+- `scan_angle_deg` is bounded `lt=90` (an endfire beam has no aperture, and
+  `compute_scan_loss` already returned infinity there) and
+  `target_accel_max_ms2` is `gt=0` (with no maneuver there is no tracking
+  index). Both were previously accepted. No shipped config uses either value.
+- MTI misconfiguration is rejected at config load rather than mid-run:
+  `mti_n_pulse` without `prf_hz`, with `clutter_type: none`, or greater than
+  `n_pulses`.
+- `beamwidth_el_broadside_deg` is measured from the clean unsteered taper, as
+  `beamwidth_az_broadside_deg` already was, instead of being aliased to the
+  steered and impaired `beamwidth_el_deg`. The two keys are consumed together
+  as one solid angle, so mixing a clean width with an impaired one was neither
+  convention.
+- The search timeline falls through to `beamwidth_{az,el}_deg` before the
+  5-degree placeholder, so metrics from any source that does not emit the
+  broadside keys no longer tile the search volume with a placeholder beam.
 
 - `required_clutter_attenuation_db` is renamed `required_improvement_factor_db`,
   with a deprecated alias for one release. It returns

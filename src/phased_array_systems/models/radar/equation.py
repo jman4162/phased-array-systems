@@ -265,6 +265,7 @@ class RadarModel:
         mti_metrics: MetricsDict = {}
         if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
             from phased_array_systems.models.radar.mti import (
+                MTI_IMPROVEMENT_FLOOR_DB,
                 blind_speed_ms,
                 clutter_spectral_std_hz,
                 doppler_shift_hz,
@@ -310,11 +311,21 @@ class RadarModel:
 
             improvement_db = 10.0 * math.log10(improvement) if improvement > 0 else -math.inf
 
-            # Cap at the system's stability-limited ceiling. The canceller model
-            # is unbounded (infinite for perfectly stationary clutter) while real
-            # MTI is held to roughly 30-60 dB by transmitter stability, phase
-            # noise and converter dynamic range. Without this an inf reaches the
-            # metrics dict and the exported JSON.
+            # Clamp both ways, for different reasons.
+            #
+            # The ceiling is physical: the canceller model is unbounded
+            # (infinite for perfectly stationary clutter) while real MTI is held
+            # to roughly 30-60 dB by transmitter stability, phase noise and
+            # converter dynamic range.
+            #
+            # The floor is not physical, it is numerical. mti_target_gain is
+            # exactly zero at zero Doppler -- an ordinary crossing target, not
+            # just the blind-speed corner -- so the improvement factor is zero
+            # and its log is -inf. Left alone that reaches the metrics dict, is
+            # written as -Infinity by json.dump, and makes range_sigma_m raise
+            # once target_accel_max_ms2 turns on track accuracy. Targets very
+            # near a null give a finite but equally meaningless -200 dB, so the
+            # floor applies to both.
             limit = scenario.mti_improvement_limit_db
             if limit is not None and improvement_db > limit:
                 mti_improvement_db = float(limit)
@@ -322,6 +333,12 @@ class RadarModel:
             else:
                 mti_improvement_db = improvement_db
                 mti_metrics["mti_improvement_limited"] = False
+
+            if mti_improvement_db < MTI_IMPROVEMENT_FLOOR_DB:
+                mti_improvement_db = MTI_IMPROVEMENT_FLOOR_DB
+                mti_metrics["mti_target_nulled"] = True
+            else:
+                mti_metrics["mti_target_nulled"] = False
 
             scr_db += mti_improvement_db
 

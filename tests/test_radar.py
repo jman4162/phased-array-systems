@@ -1,5 +1,6 @@
 """Tests for radar detection models."""
 
+import json
 import math
 
 import pytest
@@ -34,7 +35,18 @@ from phased_array_systems.models.radar import (
     sea_clutter_sigma0,
 )
 from phased_array_systems.models.radar.integration import binary_integration_gain, integration_loss
+from phased_array_systems.models.radar.mti import (
+    MAX_VALIDATED_N_PULSE,
+    MTI_IMPROVEMENT_FLOOR_DB,
+    mti_improvement_factor,
+)
 from phased_array_systems.scenarios import RadarDetectionScenario
+
+
+def _reject_json_constant(name):
+    """json.loads calls this for Infinity/-Infinity/NaN, which strict JSON has no
+    literal for. Raising here is what makes the round-trip test meaningful."""
+    raise AssertionError(f"metrics contain the non-JSON constant {name}")
 
 
 class TestDetectionThreshold:
@@ -1093,3 +1105,107 @@ class TestBlindSpeedsReachTheMetrics:
         metrics = self._case()
         assert metrics["mti_target_near_blind"] is False
         assert "target_doppler_hz" not in metrics
+
+
+class TestNulledTargetsStayFinite:
+    """A target the canceller nulls completely must leave a number behind.
+
+    ``mti_target_gain`` is *exactly* zero at zero Doppler and at every blind
+    speed, so the improvement factor is exactly zero and its log is -inf. That
+    is the correct limit and an unusable metric: it serializes as ``-Infinity``,
+    which is not valid strict JSON, and it reaches ``range_sigma_m`` as a zero
+    linear SNR once track accuracy is switched on.
+    """
+
+    @staticmethod
+    def _case(**overrides):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+        base = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 500e3,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 3.0,
+            "n_pulses": 10,
+            "prf_hz": 2000.0,
+            "clutter_type": "ground",
+            "mti_n_pulse": 2,
+        }
+        base.update(overrides)
+        return evaluate_case(arch, RadarDetectionScenario(**base))
+
+    def test_zero_doppler_target_is_floored_not_infinite(self):
+        """A crossing target has zero radial velocity -- an ordinary input, not
+        just the blind-speed corner -- and the canceller removes it entirely."""
+        metrics = self._case(target_radial_velocity_ms=0.0)
+        assert metrics["mti_target_nulled"] is True
+        assert math.isfinite(metrics["mti_improvement_db"])
+        assert metrics["mti_improvement_db"] == pytest.approx(MTI_IMPROVEMENT_FLOOR_DB)
+        for key in ("scr_db", "scnr_db", "snr_measurement_db"):
+            assert math.isfinite(metrics[key]), f"{key} is not finite"
+
+    def test_a_nulled_target_survives_json_round_trip(self):
+        """-Infinity is what json.dump writes for -inf, and no strict reader
+        will take it back."""
+        metrics = self._case(target_radial_velocity_ms=0.0)
+        numeric = {k: v for k, v in metrics.items() if isinstance(v, float)}
+        json.loads(json.dumps(numeric), parse_constant=_reject_json_constant)
+
+    def test_track_accuracy_does_not_abort_on_a_nulled_target(self):
+        """With target_accel_max_ms2 set, an -inf SNR reached range_sigma_m and
+        raised 'snr_db must give positive linear SNR' from inside the track
+        block, naming nothing that had gone wrong."""
+        metrics = self._case(
+            target_radial_velocity_ms=0.0,
+            target_accel_max_ms2=40.0,
+            track_revisit_s=1.0,
+        )
+        assert metrics["mti_target_nulled"] is True
+        assert "meta.error" not in metrics
+
+    def test_a_detectable_target_is_not_flagged(self):
+        metrics = self._case(target_radial_velocity_ms=115.0)
+        assert metrics["mti_target_nulled"] is False
+        assert metrics["mti_improvement_db"] > MTI_IMPROVEMENT_FLOOR_DB
+
+
+class TestCancellerLengthIsBoundedToItsValidatedDomain:
+    """``SERIES_MAX_U`` is not N-aware, so above the switchover the expm1 form
+    still cancels once C(2N-2, N-1) outgrows the residue -- at N = 24,
+    sigma_omega = 0.1 the residue comes back negative and the caller is told
+    their input is out of range. Real cancellers are 2 to 4 pulses.
+    """
+
+    def test_a_canceller_beyond_the_validated_domain_is_rejected(self):
+        with pytest.raises(ValidationError, match="validated"):
+            RadarDetectionScenario(
+                freq_hz=1.3e9,
+                bandwidth_hz=500e3,
+                range_m=30e3,
+                target_rcs_dbsm=3.0,
+                n_pulses=32,
+                prf_hz=2000.0,
+                clutter_type="ground",
+                mti_n_pulse=MAX_VALIDATED_N_PULSE + 1,
+            )
+
+    def test_the_bound_itself_is_accepted(self):
+        scenario = RadarDetectionScenario(
+            freq_hz=1.3e9,
+            bandwidth_hz=500e3,
+            range_m=30e3,
+            target_rcs_dbsm=3.0,
+            n_pulses=32,
+            prf_hz=2000.0,
+            clutter_type="ground",
+            mti_n_pulse=MAX_VALIDATED_N_PULSE,
+        )
+        assert scenario.mti_n_pulse == MAX_VALIDATED_N_PULSE
+
+    def test_the_guard_the_bound_protects_is_genuinely_reachable(self):
+        """Canary: if a future rewrite makes the residue stable at large N, this
+        fails and the bound can be raised or dropped."""
+        with pytest.raises(ValueError, match="out of valid range"):
+            mti_improvement_factor(24, 0.1)

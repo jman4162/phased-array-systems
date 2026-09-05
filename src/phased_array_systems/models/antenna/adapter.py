@@ -107,6 +107,12 @@ class PhasedArrayAdapter:
     array: the analytical branch uses the uniform-illumination 0.886/(N d) form
     and does not model taper broadening, which the pattern path measures.
 
+    Cost: the pattern path evaluates four 721-point cuts per case -- azimuth and
+    elevation on the steered, impaired weights, and the same two on the clean
+    taper for the broadside pair. Each cut is O(n_points * n_elements), so on a
+    large array in a wide DOE sweep this is the dominant term in the antenna
+    block.
+
     Attributes:
         name: Model block name for identification
         use_analytical_fallback: If True, use analytical approximations
@@ -261,13 +267,15 @@ class PhasedArrayAdapter:
         # These are measured on the *steered* pattern, so beamwidth_az_deg
         # already carries the 1/cos(scan) broadening -- that is the convention
         # (see the class docstring), and evaluate.py must not apply it a second
-        # time. The elevation cut does not broaden under an azimuth-plane scan:
-        # phi = 90 gives u = sin(theta)cos(90) = 0 along the whole cut, so for a
-        # separable taper the azimuth factor AFx(0 - u_s) is a constant on it and
-        # only AFy(v) varies with theta. The element pattern is a function of
-        # theta alone, so it too is a common factor. compute_beamwidth normalizes
-        # to the cut's own peak, so what comes back is the broadside elevation
-        # width at any azimuth scan.
+        # time. The elevation cut is very nearly scan-invariant: holding
+        # u = sin(theta_s) fixed, a separable taper's azimuth factor AFx(u - u_s)
+        # is constant along the cut and only AFy(v) varies, so the array factor
+        # contributes no broadening at all. The element pattern is the one term
+        # that is not exactly common -- theta = arcsin(hypot(u_s, v)) does vary
+        # along the cut, so cos^1.5(theta) tapers it slightly. The effect is
+        # second order in v: about 3% narrowing at a 60 degree scan, which is
+        # why the scan-invariance test is written to 2% rather than to floating
+        # point. compute_beamwidth normalizes to the cut's own peak.
         beamwidth_az = compute_beamwidth(tp_az_db, theta_deg)
         beamwidth_el = compute_beamwidth(tp_el_db, psi_deg)
         # Scan-invariant footprint, for consumers that tile a search volume
@@ -277,18 +285,28 @@ class PhasedArrayAdapter:
         # does, and backing it out is 31% off by a 75 degree scan. Impairments
         # are deliberately excluded -- this is the array's nominal tiling
         # footprint, not a performance metric.
-        tp_az_bs = total_pattern(
-            theta_rad,
-            phi_az,
-            geom.x,
-            geom.y,
-            taper_weights.astype(complex),
-            k,
-            element_pattern_func=element_pattern,
-            cos_exp_theta=element_cos_exp,
-        )
-        tp_az_bs_db = 20 * np.log10(np.abs(tp_az_bs) + 1e-12)
-        beamwidth_az_broadside = compute_beamwidth(tp_az_bs_db - np.max(tp_az_bs_db), theta_deg)
+        #
+        # Both planes are measured this way. Aliasing the elevation width to
+        # the steered, impaired ``beamwidth_el`` would have mixed a clean
+        # azimuth width with an impaired elevation one inside a single solid
+        # angle, which is neither of the two conventions.
+        clean_weights = taper_weights.astype(complex)
+        phi_el_bs = np.full_like(theta_rad, np.pi / 2)
+        broadside_widths = []
+        for phi_cut in (phi_az, phi_el_bs):
+            tp_bs = total_pattern(
+                theta_rad,
+                phi_cut,
+                geom.x,
+                geom.y,
+                clean_weights,
+                k,
+                element_pattern_func=element_pattern,
+                cos_exp_theta=element_cos_exp,
+            )
+            tp_bs_db = 20 * np.log10(np.abs(tp_bs) + 1e-12)
+            broadside_widths.append(compute_beamwidth(tp_bs_db - np.max(tp_bs_db), theta_deg))
+        beamwidth_az_broadside, beamwidth_el_broadside = broadside_widths
         sll = compute_sidelobe_level(tp_az_db, theta_deg)
         scan_loss = compute_scan_loss(scan_angle_deg)
         directivity = compute_directivity_rectangular(
@@ -320,9 +338,7 @@ class PhasedArrayAdapter:
             "beamwidth_az_deg": beamwidth_az,
             "beamwidth_el_deg": beamwidth_el,
             "beamwidth_az_broadside_deg": beamwidth_az_broadside,
-            # The elevation width does not broaden under an azimuth-plane
-            # scan (see above), so the scanned and broadside values coincide.
-            "beamwidth_el_broadside_deg": beamwidth_el,
+            "beamwidth_el_broadside_deg": beamwidth_el_broadside,
             "sll_db": sll,
             "scan_loss_db": scan_loss,
             "directivity_db": directivity,

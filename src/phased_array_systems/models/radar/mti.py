@@ -155,6 +155,24 @@ def canceller_autocorrelation(n_pulse: int) -> list[int]:
 # is measured, not tuned.
 SERIES_MAX_U = 2.0
 
+# Largest canceller this module's numerics are validated for. The branch point
+# above is not N-aware, and above the switchover the expm1 form still cancels
+# once C(2N-2, N-1) outgrows the residue: at N = 24, sigma_omega = 0.1 the
+# residue comes back as -1.4e-4 against a true 1e-18, which trips the
+# non-positive guard and reports a spurious "out of valid range". Real binomial
+# cancellers are 2 to 4 pulses, so rather than making the branch N-aware for
+# designs nobody builds, RadarDetectionScenario bounds mti_n_pulse to this and
+# the guard stays honest about the domain it covers.
+MAX_VALIDATED_N_PULSE = 8
+
+# Floor on the reported improvement factor, in dB. mti_target_gain is exactly
+# zero at zero Doppler and at every blind speed, so the improvement factor is
+# exactly zero there and its log is -inf. That is the correct limit and an
+# unusable metric: it serializes as -Infinity, which is not valid strict JSON,
+# and it makes range_sigma_m raise on a zero linear SNR once track accuracy is
+# enabled. Cases that reach the floor are flagged with mti_target_nulled.
+MTI_IMPROVEMENT_FLOOR_DB = -60.0
+
 
 def _clutter_residue(n_pulse: int, sigma_omega_rad: float) -> float:
     """sum_i sum_j w_i w_j rho_c[i-j], evaluated without catastrophic cancellation.
@@ -243,7 +261,7 @@ def mti_improvement_factor(n_pulse: int, sigma_omega_rad: float) -> float:
     if sigma_omega_rad == 0.0:
         return math.inf
     residue = _clutter_residue(n_pulse, sigma_omega_rad)
-    if residue <= 0:  # pragma: no cover - unreachable: the Gaussian kernel is PD
+    if residue <= 0:  # only reachable above MAX_VALIDATED_N_PULSE; see that constant
         raise ValueError("clutter residue is non-positive; sigma_omega out of valid range")
     return float(gain / residue)
 
@@ -281,7 +299,7 @@ def mti_improvement_factor_at_doppler(
     if sigma_omega_rad == 0.0:
         return math.inf if gain > 0 else 0.0
     residue = _clutter_residue(n_pulse, sigma_omega_rad)
-    if residue <= 0:  # pragma: no cover - unreachable: the Gaussian kernel is PD
+    if residue <= 0:  # only reachable above MAX_VALIDATED_N_PULSE; see that constant
         raise ValueError("clutter residue is non-positive; sigma_omega out of valid range")
     return float(gain / residue)
 

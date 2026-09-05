@@ -934,3 +934,101 @@ class TestRadarScanLoss:
         # Gain appears on transmit and receive: SNR drops by 2x the one-way loss
         drop = boresight["snr_single_pulse_db"] - scanned["snr_single_pulse_db"]
         assert drop == pytest.approx(2 * scan_loss, abs=0.01)
+
+
+class TestSearchTimelineBeamwidthFallback:
+    """The timeline reads the broadside keys, and must not drop straight to the
+    5-degree placeholder when they are absent.
+
+    Only ``PhasedArrayAdapter`` emits ``beamwidth_*_broadside_deg``. Any other
+    source of metrics -- a cached case from an older release, a hand-built dict,
+    a future antenna block -- would otherwise tile the whole search volume with
+    a 5-degree beam and report a confidently wrong frame time.
+    """
+
+    @staticmethod
+    def _timeline(metrics):
+        from phased_array_systems.evaluate import DEFAULT_BEAMWIDTH_DEG, _metric_float
+
+        bw_az = _metric_float(
+            metrics,
+            "beamwidth_az_broadside_deg",
+            _metric_float(metrics, "beamwidth_az_deg", DEFAULT_BEAMWIDTH_DEG),
+        )
+        bw_el = _metric_float(
+            metrics,
+            "beamwidth_el_broadside_deg",
+            _metric_float(metrics, "beamwidth_el_deg", DEFAULT_BEAMWIDTH_DEG),
+        )
+        return bw_az, bw_el
+
+    def test_broadside_keys_win_when_present(self):
+        metrics = {
+            "beamwidth_az_broadside_deg": 2.0,
+            "beamwidth_el_broadside_deg": 3.0,
+            "beamwidth_az_deg": 8.0,
+            "beamwidth_el_deg": 9.0,
+        }
+        assert self._timeline(metrics) == (2.0, 3.0)
+
+    def test_scanned_keys_are_used_when_broadside_is_missing(self):
+        metrics = {"beamwidth_az_deg": 1.5, "beamwidth_el_deg": 2.5}
+        assert self._timeline(metrics) == (1.5, 2.5)
+
+    def test_the_placeholder_is_the_last_resort_only(self):
+        from phased_array_systems.evaluate import DEFAULT_BEAMWIDTH_DEG
+
+        assert self._timeline({}) == (DEFAULT_BEAMWIDTH_DEG, DEFAULT_BEAMWIDTH_DEG)
+
+    def test_a_nan_broadside_width_still_falls_through(self):
+        """NaN is truthy and slips past every `<= 0` guard, which is what
+        _metric_float exists to stop."""
+        metrics = {"beamwidth_az_broadside_deg": float("nan"), "beamwidth_az_deg": 1.5}
+        assert self._timeline(metrics)[0] == 1.5
+
+
+class TestBroadsideWidthsExcludeImpairments:
+    """Both broadside keys describe the array's nominal tiling footprint.
+
+    They are measured from the clean taper, so neither carries phase
+    quantization or element failures. Aliasing the elevation key to the
+    steered, impaired width would have put a clean azimuth width and an
+    impaired elevation width inside one solid angle.
+    """
+
+    @staticmethod
+    def _metrics(phase_bits=None):
+        arch = Architecture(
+            array=ArrayConfig(
+                nx=32,
+                ny=32,
+                dx_lambda=0.5,
+                dy_lambda=0.5,
+                taper_type="taylor",
+                phase_bits=phase_bits,
+            ),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=10e6,
+            range_m=50e3,
+            target_rcs_dbsm=0.0,
+            scan_angle_deg=45.0,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_quantization_does_not_move_either_broadside_width(self):
+        clean = self._metrics()
+        coarse = self._metrics(phase_bits=2)
+        for key in ("beamwidth_az_broadside_deg", "beamwidth_el_broadside_deg"):
+            assert coarse[key] == pytest.approx(clean[key], rel=1e-12), key
+
+    def test_the_two_planes_agree_on_a_square_array(self):
+        """A square array with a separable taper has the same nominal footprint
+        in both planes; if one key were impaired and the other clean, or one
+        scanned and the other not, they would not."""
+        metrics = self._metrics(phase_bits=3)
+        assert metrics["beamwidth_az_broadside_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-9
+        )

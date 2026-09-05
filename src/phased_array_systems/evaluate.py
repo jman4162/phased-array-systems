@@ -420,8 +420,20 @@ def evaluate_case(
             # its footprint to a single scan angle biases the beam count
             # (44% low at 60 degrees, i.e. an optimistic frame time and an
             # optimistic timeline_occupancy).
-            bw_az = _metric_float(metrics, "beamwidth_az_broadside_deg", DEFAULT_BEAMWIDTH_DEG)
-            bw_el = _metric_float(metrics, "beamwidth_el_broadside_deg", DEFAULT_BEAMWIDTH_DEG)
+            # Fall through to the scanned widths before the placeholder: metrics
+            # from anything other than PhasedArrayAdapter will not carry the
+            # broadside keys, and silently tiling the search volume with a 5-degree
+            # beam is a worse answer than tiling it with a scanned one.
+            bw_az = _metric_float(
+                metrics,
+                "beamwidth_az_broadside_deg",
+                _metric_float(metrics, "beamwidth_az_deg", DEFAULT_BEAMWIDTH_DEG),
+            )
+            bw_el = _metric_float(
+                metrics,
+                "beamwidth_el_broadside_deg",
+                _metric_float(metrics, "beamwidth_el_deg", DEFAULT_BEAMWIDTH_DEG),
+            )
             beam_solid_angle_sr = math.radians(bw_az) * math.radians(bw_el)
             scan_volume_sr = math.radians(scenario.search_az_extent_deg) * math.radians(
                 scenario.search_el_extent_deg

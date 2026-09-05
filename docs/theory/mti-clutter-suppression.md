@@ -90,6 +90,20 @@ dynamic range hold it to roughly 30-60 dB, none of which this model represents.
 figure and `mti_improvement_limited` reports when it bit, so a study cannot
 quietly bank 200 dB of subclutter visibility.
 
+There is a floor as well, and it is numerical rather than physical. The response
+at the target Doppler is *exactly* zero at zero Doppler and at every blind speed,
+so the improvement factor is zero and its logarithm is $-\infty$ -- the correct
+limit and an unusable metric, since it serializes as `-Infinity` and reaches the
+track-accuracy chain as a zero linear SNR. The applied figure is floored at
+`MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and `mti_target_nulled` marks the cases that
+reach it.
+
+`mti_n_pulse` is bounded at `MAX_VALIDATED_N_PULSE` (8). The residue evaluation
+below is validated over $N = 2 \ldots 8$; the branch between its two forms is not
+$N$-aware, and for much longer cancellers the wide-spectrum form cancels in turn
+and reports a spurious out-of-range error. Real binomial cancellers are two to
+four pulses, so the domain is bounded rather than the branch generalized.
+
 ### Improvement factor, not clutter attenuation
 
 Three quantities are reported and they are not interchangeable:
@@ -136,7 +150,10 @@ canceller is configured, so a requirement can test them. Setting
 at the target Doppler in place of the average $G$, together with
 `mti_target_near_blind`. Without it a target sitting exactly on a blind speed was
 awarded the full improvement factor and reported $P_d \approx 1$ while the
-canceller was nulling it along with the clutter.
+canceller was nulling it along with the clutter. A target *at* a null -- including
+zero radial velocity, which is an ordinary crossing target rather than a corner
+case -- is floored and flagged with `mti_target_nulled` rather than reported as
+$-\infty$.
 
 ## Worked case: ARSR-3
 
