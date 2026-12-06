@@ -258,6 +258,79 @@ class TestRFCascadeIntegration:
         assert "cascade_mds_dbm" in metrics
         assert "cascade_sfdr_db" in metrics
 
+    def test_cascade_p1db_exported(self, sample_scenario):
+        """Cascaded input/output P1dB follow cascade_p1db over the RX stages."""
+        from phased_array_systems.models.rf.cascade import cascade_p1db
+
+        stages = [
+            {"name": "fem_lna", "gain_db": 23.0, "nf_db": 2.2, "p1db_dbm": -11.2},
+            {"name": "beamformer", "gain_db": 10.0, "nf_db": 8.0, "p1db_dbm": -16.0},
+        ]
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0, rx_stages=stages),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        expected = cascade_p1db([(s["gain_db"], s["p1db_dbm"]) for s in stages])
+        assert metrics["cascade_ip1db_dbm"] == pytest.approx(expected["ip1db_dbm"])
+        assert metrics["cascade_op1db_dbm"] == pytest.approx(expected["op1db_dbm"])
+        # The beamformer, behind 23 dB of gain, sets the chain: -16 - 23 = -39 dBm
+        assert metrics["cascade_ip1db_dbm"] == pytest.approx(-39.0, abs=0.05)
+
+    def test_cascade_p1db_not_exported_without_data(self, sample_scenario):
+        """Stages without p1db_dbm count as ideal (100 dBm) inside the cascade.
+        Exported, that placeholder sum (79 dBm for the golden chain) would pass
+        any P1dB requirement on a chain whose compression point was never
+        specified, so the keys appear only when some stage states one."""
+        stages = [
+            {"name": "lna", "gain_db": 23.0, "nf_db": 2.2},
+            {"name": "beamformer", "gain_db": 10.0, "nf_db": 8.0},
+        ]
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0, rx_stages=stages),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        assert "cascade_iip3_dbm" in metrics
+        assert "cascade_ip1db_dbm" not in metrics
+        assert "cascade_op1db_dbm" not in metrics
+
+    def test_cascade_p1db_not_exported_from_an_unstated_trm_chain(self, sample_scenario):
+        """chain_to_stages writes every component's p1db_dbm, using the
+        documented ideal value (100 dBm) when none was given, so the key is
+        always present and its presence says nothing."""
+        from phased_array_systems.architecture import TRComponent, TRModuleConfig
+
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+            trm=TRModuleConfig(
+                rx_chain=[
+                    TRComponent(name="lna", gain_db=20.0, noise_figure_db=1.5),
+                    TRComponent(name="phase_shifter", gain_db=-5.0, noise_figure_db=5.0),
+                ]
+            ),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        assert "cascade_nf_db" in metrics
+        assert "cascade_ip1db_dbm" not in metrics
+
+    def test_cascade_p1db_exported_from_a_stated_trm_chain(self, sample_scenario):
+        from phased_array_systems.architecture import TRComponent, TRModuleConfig
+
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+            trm=TRModuleConfig(
+                rx_chain=[
+                    TRComponent(name="lna", gain_db=20.0, noise_figure_db=1.5, p1db_dbm=-10.0),
+                    TRComponent(name="phase_shifter", gain_db=-5.0, noise_figure_db=5.0),
+                ]
+            ),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        assert metrics["cascade_ip1db_dbm"] == pytest.approx(-10.0, abs=0.01)
+
     def test_cascade_nf_reasonable(self, cascade_architecture, sample_scenario):
         """Cascaded NF should be dominated by first stage but higher."""
         metrics = evaluate_case(cascade_architecture, sample_scenario)
