@@ -159,7 +159,7 @@ SERIES_MAX_U = 2.0
 # above is not N-aware, and above the switchover the expm1 form still cancels
 # once C(2N-2, N-1) outgrows the residue: at N = 24, sigma_omega = 0.1 the
 # residue comes back as -1.4e-4 against a true 1e-18, which trips the
-# non-positive guard and reports a spurious "out of valid range". Real binomial
+# negative-residue guard and reports a spurious "out of valid range". Real binomial
 # cancellers are 2 to 4 pulses, so rather than making the branch N-aware for
 # designs nobody builds, RadarDetectionScenario bounds mti_n_pulse to this and
 # the guard stays honest about the domain it covers.
@@ -172,6 +172,14 @@ MAX_VALIDATED_N_PULSE = 8
 # and it makes range_sigma_m raise on a zero linear SNR once track accuracy is
 # enabled. Cases that reach the floor are flagged with mti_target_nulled.
 MTI_IMPROVEMENT_FLOOR_DB = -60.0
+
+# Relative target gain |H|^2 / G at or below which a target counts as sitting
+# in the canceller's null when the clutter cancels perfectly. A blind speed is
+# omega = 2 pi k, and sin(2 pi k) is ~1e-16 rather than 0 in floating point,
+# so the computed gain there is ~1e-31, not 0; testing `gain > 0` called that a
+# passband target. Far below any gain a real Doppler offset produces at the
+# stated velocity precision, and far above that rounding residue.
+NULL_GAIN_TOLERANCE = 1e-12
 
 
 def _clutter_residue(n_pulse: int, sigma_omega_rad: float) -> float:
@@ -229,6 +237,24 @@ def _clutter_residue(n_pulse: int, sigma_omega_rad: float) -> float:
     return residue
 
 
+def _stationary_or_residue(n_pulse: int, sigma_omega_rad: float) -> float:
+    """The clutter residue, with 0.0 meaning the clutter cancels perfectly.
+
+    That covers sigma_omega = 0 and also a positive spread so small that every
+    term of the residue series underflows: at N = 8 and sigma_omega = 1e-25 the
+    true residue is ~1e-350. Both are the sigma -> 0 limit, not a bad input, and
+    reporting them as out of range was the misleading error this module's
+    rewrite set out to remove. A negative residue is still an error; it is only
+    reachable above MAX_VALIDATED_N_PULSE, where the expm1 branch cancels.
+    """
+    if sigma_omega_rad == 0.0:
+        return 0.0
+    residue = _clutter_residue(n_pulse, sigma_omega_rad)
+    if residue < 0:
+        raise ValueError("clutter residue is negative; sigma_omega out of valid range")
+    return residue
+
+
 def mti_improvement_factor(n_pulse: int, sigma_omega_rad: float) -> float:
     """Improvement factor I = G * CA for an N-pulse binomial canceller.
 
@@ -258,11 +284,9 @@ def mti_improvement_factor(n_pulse: int, sigma_omega_rad: float) -> float:
     if sigma_omega_rad < 0:
         raise ValueError("sigma_omega_rad must be >= 0")
     gain = mti_signal_gain(n_pulse)
-    if sigma_omega_rad == 0.0:
+    residue = _stationary_or_residue(n_pulse, sigma_omega_rad)
+    if residue == 0.0:
         return math.inf
-    residue = _clutter_residue(n_pulse, sigma_omega_rad)
-    if residue <= 0:  # only reachable above MAX_VALIDATED_N_PULSE; see that constant
-        raise ValueError("clutter residue is non-positive; sigma_omega out of valid range")
     return float(gain / residue)
 
 
@@ -296,11 +320,13 @@ def mti_improvement_factor_at_doppler(
     if sigma_omega_rad < 0:
         raise ValueError("sigma_omega_rad must be >= 0")
     gain = mti_target_gain(n_pulse, normalized_doppler_rad)
-    if sigma_omega_rad == 0.0:
-        return math.inf if gain > 0 else 0.0
-    residue = _clutter_residue(n_pulse, sigma_omega_rad)
-    if residue <= 0:  # only reachable above MAX_VALIDATED_N_PULSE; see that constant
-        raise ValueError("clutter residue is non-positive; sigma_omega out of valid range")
+    residue = _stationary_or_residue(n_pulse, sigma_omega_rad)
+    if residue == 0.0:
+        # Perfect cancellation: unbounded for a passband target, zero for one in
+        # the null. The null is decided with a tolerance; see NULL_GAIN_TOLERANCE.
+        if gain <= NULL_GAIN_TOLERANCE * mti_signal_gain(n_pulse):
+            return 0.0
+        return math.inf
     return float(gain / residue)
 
 

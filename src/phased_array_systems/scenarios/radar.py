@@ -196,14 +196,21 @@ class RadarDetectionScenario(ScenarioBase):
     def _check_mti_configuration(self) -> "RadarDetectionScenario":
         """Reject an MTI setup that cannot mean what it says.
 
-        All three of these used to be discovered inside ``RadarModel.evaluate``
-        or not at all, which is the wrong place for a configuration error: a
-        missing ``prf_hz`` surfaced as a per-case failure the batch runner
-        recorded as bad physics rather than a bad config, and a canceller
-        requested without clutter simply vanished -- the same silent-drop
-        failure that put ``extra="forbid"`` on ``ScenarioBase``.
+        These used to be discovered inside ``RadarModel.evaluate`` or not at
+        all, which is the wrong place for a configuration error. A missing
+        ``prf_hz`` surfaced as a per-case failure that the batch runner recorded
+        as bad physics rather than a bad config. A canceller requested without
+        clutter, or a target velocity given without a canceller, simply
+        vanished: the silent-drop failure that put ``extra="forbid"`` on
+        ``ScenarioBase``. Stationary clutter with no improvement ceiling put
+        inf in the metrics.
         """
         if self.mti_n_pulse is None:
+            if self.target_radial_velocity_ms is not None:
+                raise ValueError(
+                    "target_radial_velocity_ms is only used by the MTI canceller's "
+                    "Doppler response; set mti_n_pulse, or it would be silently ignored"
+                )
             return self
         # Deferred: models.radar imports this module back through equation.py.
         from phased_array_systems.models.radar.mti import MAX_VALIDATED_N_PULSE
@@ -225,6 +232,12 @@ class RadarDetectionScenario(ScenarioBase):
                 "mti_n_pulse requires a clutter_type other than 'none': there is "
                 "nothing for the canceller to suppress, and the requested filter "
                 "would be silently ignored"
+            )
+        if self.clutter_velocity_std_ms == 0.0 and self.mti_improvement_limit_db is None:
+            raise ValueError(
+                "clutter_velocity_std_ms = 0 cancels perfectly, so the MTI improvement "
+                "is infinite; with mti_improvement_limit_db = None nothing caps it and "
+                "the metrics would carry inf. Set mti_improvement_limit_db"
             )
         if self.mti_n_pulse > self.n_pulses:
             raise ValueError(

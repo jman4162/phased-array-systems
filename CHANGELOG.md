@@ -25,8 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steered beam is elsewhere. At a 30-degree scan that cut peaks at 5.8e-13, below
   the 1e-12 pattern floor, so `compute_beamwidth` saw a flat pattern and returned
   NaN; at 60 degrees it landed on a sidelobe and returned that sidelobe's skirt.
-  The cut now holds u = sin(theta_s) and sweeps v, tracing the elevation plane of
-  the steered beam, and reduces exactly to the old cut at broadside.
+  The cut now follows the steered beam's elevation principal plane, the great
+  circle through the beam direction and the y axis, and reduces exactly to the old
+  cut at broadside. Square arrays hold their broadside elevation width to 0.1% out
+  to a 75-degree scan. A fan beam scanned far in azimuth reads narrower in this
+  plane (0.83x broadside for 32x4 at 75 degrees, 0.60x for 16x2 at 70), because
+  its -3 dB ridge follows the u = sin(theta_s) cone and a planar cut leaves it.
 - **The MTI improvement factor lost every significant digit on narrow clutter
   spectra** (`models/radar/mti.py`). Its denominator is a difference of terms of
   magnitude C(2N-2, N-1) whose value is O(sigma_omega^(2N-2)): at a 1 mm/s spread
@@ -38,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with an `expm1` branch for wide spectra. Machine-accurate over N = 2..8 and
   sigma_omega = 1e-8..5, and it restores monotonicity in N, which the old form
   violated near sigma_omega = 2e-4. Perfectly stationary clutter now returns
-  infinity, the documented limit, rather than raising.
+  infinity, the documented limit, rather than raising, and so does a positive
+  spread small enough that every term of the residue underflows.
 - **A canceller's pulses were spent twice** (`models/radar/equation.py`). An
   N-pulse canceller over a dwell of n returns n - N + 1 outputs, but the
   integration gain still credited all n. The ARSR-3 case integrates 8 of its 10
@@ -56,22 +61,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming none of this. Floored at 1% of the peak maneuver, with
   `track_fit_extrapolated_{range,crossrange}` marking cases outside the fitted
   band.
-- **NaN slipped through the beamwidth guard** (`evaluate.py`). `compute_beamwidth`
-  returns NaN when a pattern never crosses -3 dB, NaN is truthy so
-  `float(value or 5.0)` passed it straight through, and every downstream guard is
-  a `<= 0` comparison it also evades -- surfacing a hundred lines later as
-  "alpha must satisfy 0 <= alpha < 1". Both sites now share one `_metric_float`
-  accessor that rejects non-numeric and non-finite values alike.
+- **NaN slipped through the beamwidth guards** (`evaluate.py`,
+  `models/radar/equation.py`). `compute_beamwidth` returns NaN when a pattern
+  never crosses -3 dB. NaN is truthy, so `float(value or 5.0)` passed it straight
+  through, and every downstream guard is a `<= 0` comparison it also evades; it
+  surfaced a hundred lines later as "alpha must satisfy 0 <= alpha < 1".
+  `RadarModel` read the widths with no guard at all, so the NaN elevation width the
+  old phi = 90 cut produced at a 30-degree scan removed rain clutter from the SCR.
+  The track block, the search timeline and the clutter cell now share
+  `models/antenna/beamwidths.resolve_beamwidths`. It rejects non-numeric,
+  non-finite, zero and negative widths, falls back to the other width convention
+  (converting azimuth by one cos(scan)) and then to the analytic 0.886/(N d)
+  widths, and sets `beamwidth_fallback_used` whenever it fell back. The fixed
+  5-degree placeholder is gone: it is a plausible width for a 20x20 array, so
+  results built on it looked real.
 - **MTI configuration errors were found at evaluate time, or not at all**
   (`scenarios/radar.py`). `mti_n_pulse` without `prf_hz` raised mid-run, where the
   batch runner recorded it as bad physics rather than a bad config; with
   `clutter_type: none` it was silently ignored -- the same vanishing-parameter
   failure that put `extra="forbid"` on `ScenarioBase`; and `mti_n_pulse > n_pulses`
   was accepted, awarding a single-pulse dwell 57 dB of three-pulse improvement.
-  All three are now `model_validator` checks. `scan_angle_deg` is bounded `lt=90`
+  All three are now `model_validator` checks, as are `target_radial_velocity_ms`
+  without `mti_n_pulse` (silently ignored) and a zero clutter spread with no
+  improvement ceiling (an infinite improvement written to the metrics, which
+  `json.dump` serializes as `Infinity`). `RadarModel` raises on a dwell shorter
+  than its canceller instead of clamping it to one output, because `model_copy`
+  and `setattr` skip the validator. `scan_angle_deg` is bounded `lt=90`
   (endfire has no aperture, and `compute_scan_loss` already returned infinity
   there) and `target_accel_max_ms2` is `gt=0` (with no maneuver there is no
   tracking index).
+- **Sensitivity sweeps skipped validation** (`trades/sensitivity.py`).
+  `_set_nested_attr` assigned the swept value on a deep copy, and assignment is
+  not validated, so an OAT sweep could run a case the validators reject: a
+  one-pulse dwell under a three-pulse canceller ran and was credited the
+  canceller's improvement. Swept objects are now rebuilt through
+  `model_validate`, and rejected sweep points are skipped like any other invalid
+  combination.
 - `maneuver_lag_m` no longer carries a second copy of
   `variance_reduction_position`, and `evaluate.py` uses `MONOPULSE_SNR_FLOOR_DB`
   instead of a hardcoded 13.0.
@@ -97,6 +122,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `target_doppler_hz` and `mti_target_near_blind`. A target sitting on a blind
   speed was previously awarded the full improvement factor and reported
   `pd_achieved` near 1.0 while the canceller was nulling it along with the clutter.
+  The response reaches the thermal SNR as well as the SCR: the canceller passes
+  noise with power gain G and the target with |H|^2, so the target loses
+  10 log10(G / |H|^2) dB, emitted as `mti_target_snr_loss_db`. This is a penalty
+  only. At a favourable Doppler |H|^2 / G reaches 2 for a two-pulse canceller,
+  but that is the canceller combining pulses coherently, and the integration
+  budget already treats its outputs as independent samples, so crediting it would
+  count the gain twice. Without the thermal term, a target 0.1% off a blind speed
+  in sea state 0 kept its 45 dB SNR and reported `pd_achieved = 1.0`.
 - `beamwidth_{az,el}_broadside_deg`, the scan-invariant beam footprint, measured
   from the unsteered taper rather than by dividing the scanned width back out by
   cos(scan) -- which is 31% off by a 75-degree scan. The search timeline consumes
@@ -115,6 +148,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   zero radial velocity is an ordinary crossing target, not just the
   blind-speed corner. The improvement factor is now floored at
   `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB), symmetric with the ceiling added above.
+  A floored figure can still be beaten by a close-range target's raw SNR, so a
+  nulled target's single-pulse SCNR is capped at the floor too, and Pd, margin,
+  detection range and track accuracy cannot treat it as received. With perfectly
+  stationary clutter the null is decided with a tolerance (`NULL_GAIN_TOLERANCE`),
+  because sin(2 pi) evaluates to 2.4e-16 rather than zero and a bare `gain > 0`
+  test awarded a blind-speed target the full ceiling.
 
 ### Changed
 
@@ -127,22 +166,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the domain is bounded rather than the branch made N-aware. The two
   `# pragma: no cover - unreachable` markers on that guard were wrong and are
   gone.
-- `scan_angle_deg` is bounded `lt=90` (an endfire beam has no aperture, and
+- `scan_angle_deg` is bounded `lt=90` on both `RadarDetectionScenario` and
+  `CommsLinkScenario` (an endfire beam has no aperture, and
   `compute_scan_loss` already returned infinity there) and
   `target_accel_max_ms2` is `gt=0` (with no maneuver there is no tracking
   index). Both were previously accepted. No shipped config uses either value.
 - MTI misconfiguration is rejected at config load rather than mid-run:
   `mti_n_pulse` without `prf_hz`, with `clutter_type: none`, or greater than
-  `n_pulses`.
+  `n_pulses`; `target_radial_velocity_ms` without `mti_n_pulse`; and
+  `clutter_velocity_std_ms: 0` with `mti_improvement_limit_db: null`.
+- OAT sensitivity sweeps skip points the model validators reject, including the
+  non-integer values `linspace` produces for an integer field such as
+  `n_pulses`. Those points used to run with the invalid value.
+- Radar metrics carry `beamwidth_fallback_used`.
 - `beamwidth_el_broadside_deg` is measured from the clean unsteered taper, as
   `beamwidth_az_broadside_deg` already was, instead of being aliased to the
   steered and impaired `beamwidth_el_deg`. The two keys are consumed together
   as one solid angle, so mixing a clean width with an impaired one was neither
   convention.
-- The search timeline falls through to `beamwidth_{az,el}_deg` before the
-  5-degree placeholder, so metrics from any source that does not emit the
-  broadside keys no longer tile the search volume with a placeholder beam.
-
+- When the broadside keys are missing, the search timeline converts the scanned
+  widths (azimuth times cos(scan)) and then uses the analytic widths, so metrics
+  from a source that does not emit the broadside keys no longer tile the search
+  volume with a 5-degree placeholder beam.
 - `required_clutter_attenuation_db` is renamed `required_improvement_factor_db`,
   with a deprecated alias for one release. It returns
   (S/C)_required - (sigma_t - sigma_c), which is a required *improvement factor*
@@ -152,6 +197,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `examples/configs/radar_mti.yaml` had never done. No verdict in the shipped
   worked case changes: 47.6 dB falls outside the 49.5-57.3 dB window where the two
   disagree.
+
 ## [0.14.1] - 2026-10-04
 
 ### Fixed

@@ -154,3 +154,49 @@ class TestSensitivityCoefficients:
 
         # TX power should be more sensitive than element spacing for EIRP
         assert coeffs.iloc[0]["parameter"] == "rf.tx_power_w_per_elem"
+
+
+class TestSweptCasesAreValidated:
+    """A swept value goes back through the model's validators.
+
+    _set_nested_attr used setattr on a deep copy, and validate_assignment is
+    off, so a sweep could build exactly the case a validator exists to reject:
+    a one-pulse dwell credited with a three-pulse canceller ran to completion.
+    """
+
+    def test_dwell_shorter_than_the_canceller_is_skipped(self):
+        from phased_array_systems.scenarios import RadarDetectionScenario
+
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=400.0,
+            mti_n_pulse=3,
+            clutter_type="ground",
+        )
+        df = oat_sensitivity(
+            arch,
+            scenario,
+            {"scenario.n_pulses": [1, 5]},
+            metric_keys=["n_pulses_effective"],
+        )
+        # linspace(1, 5, 5) = 1..5; 1 and 2 cannot carry a 3-pulse canceller
+        assert sorted(df["value"]) == [3.0, 4.0, 5.0]
+        assert list(df["n_pulses_effective"]) == [1, 2, 3]
+
+    def test_swept_architecture_is_validated(self, baseline_scenario):
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+        )
+        df = oat_sensitivity(arch, baseline_scenario, {"rf.pa_efficiency": [0.5, 1.5]}, n_steps=3)
+        # pa_efficiency is bounded le=1: 1.5 evaluates without error (it just
+        # reports less DC power than RF out), so only the validator stops it
+        assert list(df["value"]) == [0.5, 1.0]

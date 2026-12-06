@@ -9,34 +9,16 @@ from typing import TYPE_CHECKING, Any
 from phased_array_systems.__about__ import __version__
 from phased_array_systems.architecture import Architecture
 from phased_array_systems.models.antenna import PhasedArrayAdapter
+from phased_array_systems.models.antenna.beamwidths import (
+    analytic_broadside_beamwidths,
+    resolve_beamwidths,
+)
 from phased_array_systems.models.comms import CommsLinkModel
 from phased_array_systems.models.radar import RadarModel
 from phased_array_systems.models.swapc import CostModel, PowerModel
 from phased_array_systems.requirements import RequirementSet, VerificationReport
 from phased_array_systems.scenarios import CommsLinkScenario, RadarDetectionScenario
 from phased_array_systems.types import MetricsDict, Scenario
-
-# Stand-in beamwidth when the antenna model could not produce one. Wide enough
-# to be obviously a placeholder rather than a plausible array.
-DEFAULT_BEAMWIDTH_DEG = 5.0
-
-
-def _metric_float(metrics: MetricsDict, key: str, default: float) -> float:
-    """A metric as a finite float, or ``default``.
-
-    Guards non-numeric *and* non-finite values. The second half matters:
-    ``compute_beamwidth`` returns NaN when a pattern never crosses -3 dB, NaN
-    is truthy so ``float(value or default)`` passes it straight through, and
-    every downstream guard is a ``<= 0`` comparison that NaN also slips past.
-    It used to surface a hundred lines later as "alpha must satisfy
-    0 <= alpha < 1", which names nothing that went wrong.
-    """
-    value = metrics.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return default
-    value = float(value)
-    return value if math.isfinite(value) else default
-
 
 if TYPE_CHECKING:
     from phased_array_systems.io.schema import StudyConfig
@@ -351,6 +333,9 @@ def evaluate_case(
         comms_metrics = comms_model.evaluate(arch, scenario, context)
         metrics.update(comms_metrics)
     elif isinstance(scenario, RadarDetectionScenario):
+        analytic_bw = analytic_broadside_beamwidths(
+            arch.array.nx, arch.array.ny, arch.array.dx_lambda, arch.array.dy_lambda
+        )
         radar_model = RadarModel()
         radar_metrics = radar_model.evaluate(arch, scenario, context)
         metrics.update(radar_metrics)
@@ -419,21 +404,17 @@ def evaluate_case(
             # search volume rather than looking in one direction, so pinning
             # its footprint to a single scan angle biases the beam count
             # (44% low at 60 degrees, i.e. an optimistic frame time and an
-            # optimistic timeline_occupancy).
-            # Fall through to the scanned widths before the placeholder: metrics
-            # from anything other than PhasedArrayAdapter will not carry the
-            # broadside keys, and silently tiling the search volume with a 5-degree
-            # beam is a worse answer than tiling it with a scanned one.
-            bw_az = _metric_float(
+            # optimistic timeline_occupancy). Metrics from anything other than
+            # PhasedArrayAdapter may lack the broadside keys; resolve_beamwidths
+            # then converts the scanned widths and flags the estimate.
+            bw_az, bw_el, fallback = resolve_beamwidths(
                 metrics,
-                "beamwidth_az_broadside_deg",
-                _metric_float(metrics, "beamwidth_az_deg", DEFAULT_BEAMWIDTH_DEG),
+                at_scan=False,
+                scan_angle_deg=scenario.scan_angle_deg,
+                analytic_broadside=analytic_bw,
             )
-            bw_el = _metric_float(
-                metrics,
-                "beamwidth_el_broadside_deg",
-                _metric_float(metrics, "beamwidth_el_deg", DEFAULT_BEAMWIDTH_DEG),
-            )
+            if fallback:
+                metrics["beamwidth_fallback_used"] = True
             beam_solid_angle_sr = math.radians(bw_az) * math.radians(bw_el)
             scan_volume_sr = math.radians(scenario.search_az_extent_deg) * math.radians(
                 scenario.search_el_extent_deg
@@ -501,8 +482,14 @@ def evaluate_case(
                 # since the scan is azimuth-only. Applying
                 # scan_broadened_beamwidth_deg here squared that factor on
                 # azimuth and invented one on elevation.
-                bw_az_t = _metric_float(metrics, "beamwidth_az_deg", DEFAULT_BEAMWIDTH_DEG)
-                bw_el_t = _metric_float(metrics, "beamwidth_el_deg", DEFAULT_BEAMWIDTH_DEG)
+                bw_az_t, bw_el_t, fallback = resolve_beamwidths(
+                    metrics,
+                    at_scan=True,
+                    scan_angle_deg=scenario.scan_angle_deg,
+                    analytic_broadside=analytic_bw,
+                )
+                if fallback:
+                    metrics["beamwidth_fallback_used"] = True
 
                 sigma_r = range_sigma_m(
                     snr_db, scenario.bandwidth_hz, scenario.range_resolution_alpha

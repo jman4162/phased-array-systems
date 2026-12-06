@@ -6,6 +6,7 @@ import copy
 from typing import Any
 
 import pandas as pd
+from pydantic import BaseModel
 
 from phased_array_systems.architecture import Architecture
 from phased_array_systems.evaluate import evaluate_case
@@ -16,7 +17,12 @@ from phased_array_systems.types import Scenario
 def _set_nested_attr(obj: Any, dotted_key: str, value: Any) -> Any:
     """Set a nested attribute using dot notation (e.g., 'array.nx').
 
-    Returns a deep copy of the object with the attribute modified.
+    Returns a new, validated object with the attribute modified. Pydantic models
+    do not validate on assignment here, so setattr alone could build a case the
+    model's validators exist to reject (a one-pulse dwell under a three-pulse
+    canceller ran to completion). The modified copy is therefore rebuilt through
+    ``model_validate``; an invalid value raises ``ValidationError``, which
+    ``oat_sensitivity`` treats as an invalid combination and skips.
     """
     obj = copy.deepcopy(obj)
     parts = dotted_key.split(".")
@@ -26,6 +32,12 @@ def _set_nested_attr(obj: Any, dotted_key: str, value: Any) -> Any:
         current = getattr(current, part)
 
     setattr(current, parts[-1], value)
+    if isinstance(obj, BaseModel):
+        # round_trip=True leaves out computed fields, which extra="forbid"
+        # models would otherwise reject as unknown inputs.
+        # warnings=False: the swept value may not match the field's type
+        # until validation coerces or rejects it.
+        obj = type(obj).model_validate(obj.model_dump(round_trip=True, warnings=False))
     return obj
 
 
@@ -80,19 +92,20 @@ def oat_sensitivity(
         sweep_values = np.linspace(lo, hi, n_steps).tolist()
 
         for val in sweep_values:
-            # Determine if parameter is on arch or scenario
-            if param_name.startswith("scenario."):
-                actual_key = param_name[len("scenario.") :]
-                sweep_arch = arch
-                sweep_scenario = _set_nested_attr(scenario, actual_key, val)
-            else:
-                sweep_arch = _set_nested_attr(arch, param_name, val)
-                sweep_scenario = scenario
-
             try:
+                # Determine if parameter is on arch or scenario
+                if param_name.startswith("scenario."):
+                    actual_key = param_name[len("scenario.") :]
+                    sweep_arch = arch
+                    sweep_scenario = _set_nested_attr(scenario, actual_key, val)
+                else:
+                    sweep_arch = _set_nested_attr(arch, param_name, val)
+                    sweep_scenario = scenario
+
                 metrics = evaluate_case(sweep_arch, sweep_scenario, requirements)
             except Exception:
-                # Skip invalid parameter combinations
+                # Skip invalid parameter combinations, including values the
+                # model's validators reject
                 continue
 
             row: dict[str, Any] = {"parameter": param_name, "value": val}

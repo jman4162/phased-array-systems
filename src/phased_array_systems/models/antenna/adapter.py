@@ -94,7 +94,10 @@ class PhasedArrayAdapter:
     broadening of Curry Eq. (8.9) and elevation does not. Both paths emit them
     on this convention, and no consumer should broaden them again -- doing so
     squared the factor for every track metric until v0.15.0, and did it only
-    when the pattern backend happened to be installed.
+    when the pattern backend happened to be installed. The elevation width is
+    measured in the steered beam's principal plane; for a fan beam (ny much
+    smaller than nx) scanned past about 70 degrees that planar width reads
+    narrower than broadside, as explained where the cut is taken.
 
     ``beamwidth_{az,el}_broadside_deg`` are the same widths at broadside. Use
     these wherever a *scan-invariant* footprint is wanted -- tiling a search
@@ -231,24 +234,27 @@ class PhasedArrayAdapter:
         tp_az_db = 20 * np.log10(np.abs(tp_az) + 1e-12)
         tp_az_db = tp_az_db - np.max(tp_az_db)  # Normalize to peak
 
-        # Elevation cut, taken through the steered beam rather than through
-        # broadside. Holding u = sin(theta_s) fixed and sweeping
-        # v = sin(psi) traces the elevation principal plane of the *steered*
-        # beam; at broadside it reduces exactly to the phi = 90 cut.
+        # Elevation cut: the principal plane of the steered beam, the great
+        # circle through the beam direction b = (sin theta_s, 0, cos theta_s)
+        # and the y axis, d(e) = cos(e) b + sin(e) y_hat for e in [-90, 90].
+        # At broadside it is exactly the phi = 90 cut.
         #
-        # The phi = 90 cut it replaces was measuring the wrong thing at every
-        # nonzero scan angle, because it passes through broadside while the
-        # beam is elsewhere: at a 30 degree scan its peak amplitude is 5.8e-13,
-        # under the 1e-12 floor added below, so compute_beamwidth saw a flat
-        # pattern and returned NaN; at 60 degrees it landed on a sidelobe and
-        # returned that sidelobe's skirt as an elevation beamwidth.
-        u_s = np.sin(np.radians(scan_angle_deg))
-        psi_max_deg = np.degrees(np.arcsin(np.sqrt(max(0.0, 1.0 - u_s**2))))
-        psi_deg = np.linspace(-psi_max_deg, psi_max_deg, 721)
-        v_el = np.sin(np.radians(psi_deg))
-        sin_theta_el = np.clip(np.hypot(u_s, v_el), 0.0, 1.0)
-        theta_el = np.arcsin(sin_theta_el)
-        phi_el = np.arctan2(v_el, u_s)
+        # Two earlier cuts measured the wrong thing. phi = 90 passes through
+        # broadside while the beam is elsewhere: at a 30 degree scan its peak
+        # is 5.8e-13, under the 1e-12 floor below, so compute_beamwidth saw a
+        # flat pattern and returned NaN. Holding u = sin(theta_s) and sweeping
+        # v traces a cone, not a plane; near endfire that cone runs along the
+        # edge of visible space, where the element pattern collapses, and its
+        # window shrinks to +/-(90 - scan). A 2x2 array at 89 degrees read 1.6
+        # degrees for a 52-degree beam, and 16x2 at 70 degrees returned NaN.
+        theta_s = np.radians(scan_angle_deg)
+        e_deg = np.linspace(-90.0, 90.0, 721)
+        e_rad = np.radians(e_deg)
+        u_el = np.cos(e_rad) * np.sin(theta_s)
+        v_el = np.sin(e_rad)
+        w_el = np.cos(e_rad) * np.cos(theta_s)
+        theta_el = np.arccos(np.clip(w_el, -1.0, 1.0))
+        phi_el = np.arctan2(v_el, u_el)
         tp_el = total_pattern(
             theta_el,
             phi_el,
@@ -265,19 +271,19 @@ class PhasedArrayAdapter:
         # 6. Extract metrics from computed patterns.
         #
         # These are measured on the *steered* pattern, so beamwidth_az_deg
-        # already carries the 1/cos(scan) broadening -- that is the convention
+        # already carries the 1/cos(scan) broadening. That is the convention
         # (see the class docstring), and evaluate.py must not apply it a second
-        # time. The elevation cut is very nearly scan-invariant: holding
-        # u = sin(theta_s) fixed, a separable taper's azimuth factor AFx(u - u_s)
-        # is constant along the cut and only AFy(v) varies, so the array factor
-        # contributes no broadening at all. The element pattern is the one term
-        # that is not exactly common -- theta = arcsin(hypot(u_s, v)) does vary
-        # along the cut, so cos^1.5(theta) tapers it slightly. The effect is
-        # second order in v: about 3% narrowing at a 60 degree scan, which is
-        # why the scan-invariance test is written to 2% rather than to floating
-        # point. compute_beamwidth normalizes to the cut's own peak.
+        # time. For a square or near-square array the principal-plane
+        # elevation width matches the broadside width to 0.1% out to a
+        # 75 degree scan. A fan beam (ny much smaller than nx) scanned far in
+        # azimuth reads narrower: the beam's -3 dB ridge follows the
+        # u = sin(theta_s) cone, the great circle leaves that ridge, and the
+        # azimuth factor cuts the planar width down (0.83x broadside for 32x4
+        # at 75 degrees, 0.60x for 16x2 at 70). That is the width in this
+        # plane, not a numerical artifact. compute_beamwidth normalizes to the
+        # cut's own peak.
         beamwidth_az = compute_beamwidth(tp_az_db, theta_deg)
-        beamwidth_el = compute_beamwidth(tp_el_db, psi_deg)
+        beamwidth_el = compute_beamwidth(tp_el_db, e_deg)
         # Scan-invariant footprint, for consumers that tile a search volume
         # rather than look in one direction. Measured from the unsteered
         # taper rather than by dividing the scanned width back out by

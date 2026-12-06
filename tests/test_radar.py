@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from phased_array_systems.architecture import Architecture, ArrayConfig, RFChainConfig
+from phased_array_systems.constants import C as C_LIGHT
 from phased_array_systems.evaluate import evaluate_case
 from phased_array_systems.models.radar import (
     RadarModel,
@@ -1209,3 +1210,187 @@ class TestCancellerLengthIsBoundedToItsValidatedDomain:
         fails and the bound can be raised or dropped."""
         with pytest.raises(ValueError, match="out of valid range"):
             mti_improvement_factor(24, 0.1)
+
+
+class TestCancellerResponseReachesTheThermalPath:
+    """A known target Doppler must reach the noise-limited SNR, not only the SCR.
+
+    The canceller passes noise with power gain G = sum w_k^2 and the target
+    with |H(omega_d)|^2, so a target on a blind speed is removed from the
+    thermal path as completely as from the clutter path. Crediting the
+    response to the SCR alone left such a target detected whenever the
+    clutter was weak.
+    """
+
+    F_HZ = 1.3e9
+    PRF_HZ = 2000.0
+
+    def _blind_speed(self):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        return blind_speed_ms(self.PRF_HZ, C_LIGHT / self.F_HZ)
+
+    def _run(self, velocity_ms, **overrides):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        kwargs = {
+            "freq_hz": self.F_HZ,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 20.0,
+            "n_pulses": 10,
+            "prf_hz": self.PRF_HZ,
+            "mti_n_pulse": 2,
+            "clutter_type": "sea",
+            "sea_state": 0,
+            "target_radial_velocity_ms": velocity_ms,
+        }
+        kwargs.update(overrides)
+        return evaluate_case(arch, RadarDetectionScenario(**kwargs))
+
+    def test_near_blind_speed_target_in_weak_clutter_is_not_detected(self):
+        """0.1% off the first blind speed the canceller still removes ~47 dB
+        of the target. With the response applied to the SCR alone, sea state 0
+        left a 45 dB thermal SNR untouched and reported pd_achieved = 1.0."""
+        from phased_array_systems.models.radar.mti import mti_signal_gain, mti_target_gain
+
+        metrics = self._run(0.999 * self._blind_speed())
+        omega = 2.0 * math.pi * 0.999
+        expected_loss = -10 * math.log10(mti_target_gain(2, omega) / mti_signal_gain(2))
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(expected_loss, rel=1e-6)
+        assert metrics["pd_achieved"] < 1e-2
+        assert metrics["snr_margin_db"] < 0.0
+
+    def test_exact_blind_speed_is_flagged_nulled(self):
+        metrics = self._run(self._blind_speed())
+        assert metrics["mti_target_nulled"] is True
+        assert metrics["pd_achieved"] < 1e-3
+        assert metrics["snr_margin_db"] < 0.0
+
+    def test_stationary_clutter_does_not_rescue_a_blind_speed_target(self):
+        """sin(2 pi) is 2.4e-16, not zero, so the target gain at a blind speed
+        is ~1e-31 rather than exactly 0; a bare `gain > 0` test treated that as
+        a passband target and awarded it the full ceiling."""
+        metrics = self._run(self._blind_speed(), clutter_velocity_std_ms=0.0)
+        assert metrics["mti_target_nulled"] is True
+        assert metrics["pd_achieved"] < 1e-3
+
+    def test_thermal_penalty_is_the_response_relative_to_the_noise_gain(self):
+        """Two-pulse canceller: |H|^2 = 4 sin^2(omega/2), G = 2. At omega = pi/3
+        the target sees half the noise gain, a 3.01 dB loss."""
+        metrics = self._run(self._blind_speed() / 6.0)
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(10 * math.log10(2.0), abs=1e-9)
+
+    def test_favourable_doppler_earns_no_thermal_credit(self):
+        """Penalty only: at omega = pi, |H|^2 / G = 2, but the integration
+        budget already treats the canceller outputs as independent samples,
+        so crediting +3 dB here would count that coherent gain twice."""
+        metrics = self._run(self._blind_speed() / 2.0)
+        assert metrics["mti_target_snr_loss_db"] == 0.0
+        assert metrics["mti_target_nulled"] is False
+
+    def test_unknown_velocity_takes_no_thermal_penalty(self):
+        """The Doppler average of |H|^2 is G, so the averaged model is unchanged."""
+        metrics = self._run(None)
+        assert "mti_target_snr_loss_db" not in metrics
+        assert metrics["mti_target_nulled"] is False
+
+
+class TestPerfectCancellationIsDecidedWithATolerance:
+    def test_blind_speed_with_stationary_clutter_is_nulled(self):
+        from phased_array_systems.models.radar.mti import mti_improvement_factor_at_doppler
+
+        assert mti_improvement_factor_at_doppler(2, 0.0, 2.0 * math.pi) == 0.0
+        assert mti_improvement_factor_at_doppler(3, 0.0, 4.0 * math.pi) == 0.0
+
+    def test_passband_target_with_stationary_clutter_is_unbounded(self):
+        from phased_array_systems.models.radar.mti import mti_improvement_factor_at_doppler
+
+        assert mti_improvement_factor_at_doppler(2, 0.0, math.pi) == math.inf
+
+
+class TestUnderflowedResidueIsPerfectCancellation:
+    """A positive spread so small that the residue series underflows to 0.0
+    is the sigma -> 0 limit, not an out-of-range input."""
+
+    @pytest.mark.parametrize("n_pulse,sigma", [(8, 1e-25), (4, 1e-60), (2, 1e-170)])
+    def test_returns_the_stationary_limit(self, n_pulse, sigma):
+        from phased_array_systems.models.radar.mti import mti_improvement_factor
+
+        assert mti_improvement_factor(n_pulse, sigma) == math.inf
+
+
+class TestUnboundedImprovementNeverReachesTheMetrics:
+    @staticmethod
+    def _kwargs(**overrides):
+        kwargs = {
+            "freq_hz": 10e9,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 0.0,
+            "n_pulses": 10,
+            "prf_hz": 400.0,
+            "mti_n_pulse": 2,
+            "clutter_type": "ground",
+            "clutter_velocity_std_ms": 0.0,
+            "mti_improvement_limit_db": None,
+        }
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_stationary_clutter_without_a_ceiling_is_rejected_at_load(self):
+        """The improvement is infinite and nothing would cap it, so the metrics
+        would carry inf and json.dump would write `Infinity`."""
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(**self._kwargs())
+
+    def test_underflowed_spread_without_a_ceiling_raises_by_name(self):
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            **self._kwargs(mti_n_pulse=8, clutter_velocity_std_ms=1e-27)
+        )
+        with pytest.raises(ValueError, match="mti_improvement_limit_db"):
+            RadarModel().evaluate(arch, scenario, {})
+
+
+class TestTargetVelocityRequiresACanceller:
+    def test_velocity_without_mti_is_rejected(self):
+        """It is only consumed by the canceller's Doppler response; without
+        mti_n_pulse it vanished silently, the failure extra="forbid" exists
+        to prevent."""
+        with pytest.raises(ValidationError, match="target_radial_velocity_ms"):
+            RadarDetectionScenario(
+                freq_hz=10e9,
+                bandwidth_hz=1e6,
+                range_m=30e3,
+                target_rcs_dbsm=0.0,
+                target_radial_velocity_ms=230.6,
+            )
+
+
+class TestRadarModelDoesNotTrustAnUnvalidatedDwell:
+    def test_dwell_shorter_than_the_canceller_raises(self):
+        """model_copy and setattr skip the scenario validator, which is how a
+        sweep produced a one-pulse dwell credited with a three-pulse canceller;
+        RadarModel used to clamp n_pulses - N + 1 to 1 and carry on."""
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        valid = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=400.0,
+            mti_n_pulse=3,
+            clutter_type="ground",
+        )
+        with pytest.raises(ValueError, match="n_pulses"):
+            RadarModel().evaluate(arch, valid.model_copy(update={"n_pulses": 1}), {})
