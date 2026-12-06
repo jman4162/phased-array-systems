@@ -293,6 +293,42 @@ class TestRFCascadeIntegration:
         assert "cascade_ip1db_dbm" not in metrics
         assert "cascade_op1db_dbm" not in metrics
 
+    def test_cascade_p1db_not_exported_from_an_unstated_trm_chain(self, sample_scenario):
+        """chain_to_stages writes every component's p1db_dbm, using the
+        documented ideal value (100 dBm) when none was given, so the key is
+        always present and its presence says nothing."""
+        from phased_array_systems.architecture import TRComponent, TRModuleConfig
+
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+            trm=TRModuleConfig(
+                rx_chain=[
+                    TRComponent(name="lna", gain_db=20.0, noise_figure_db=1.5),
+                    TRComponent(name="phase_shifter", gain_db=-5.0, noise_figure_db=5.0),
+                ]
+            ),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        assert "cascade_nf_db" in metrics
+        assert "cascade_ip1db_dbm" not in metrics
+
+    def test_cascade_p1db_exported_from_a_stated_trm_chain(self, sample_scenario):
+        from phased_array_systems.architecture import TRComponent, TRModuleConfig
+
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+            trm=TRModuleConfig(
+                rx_chain=[
+                    TRComponent(name="lna", gain_db=20.0, noise_figure_db=1.5, p1db_dbm=-10.0),
+                    TRComponent(name="phase_shifter", gain_db=-5.0, noise_figure_db=5.0),
+                ]
+            ),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        assert metrics["cascade_ip1db_dbm"] == pytest.approx(-10.0, abs=0.01)
+
     def test_cascade_nf_reasonable(self, cascade_architecture, sample_scenario):
         """Cascaded NF should be dominated by first stage but higher."""
         metrics = evaluate_case(cascade_architecture, sample_scenario)

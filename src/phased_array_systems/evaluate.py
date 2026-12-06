@@ -16,6 +16,11 @@ from phased_array_systems.requirements import RequirementSet, VerificationReport
 from phased_array_systems.scenarios import CommsLinkScenario, RadarDetectionScenario
 from phased_array_systems.types import MetricsDict, Scenario
 
+# Input P1dB that stands for "no compression data": the default on TRComponent
+# and for rx_stages entries without p1db_dbm.
+P1DB_IDEAL_DBM = 100.0
+
+
 if TYPE_CHECKING:
     from phased_array_systems.io.schema import StudyConfig
 
@@ -109,7 +114,7 @@ def evaluate_case(
                 gain_db=float(s["gain_db"]),
                 noise_figure_db=float(s["nf_db"]),
                 iip3_dbm=float(s.get("iip3_dbm", 100.0)),
-                p1db_dbm=float(s.get("p1db_dbm", 100.0)),
+                p1db_dbm=float(s.get("p1db_dbm", P1DB_IDEAL_DBM)),
             )
             for i, s in enumerate(arch.rf.rx_stages)
         ]
@@ -127,8 +132,13 @@ def evaluate_case(
         )
         # Only when some stage states a compression point. Unstated stages are
         # ideal (100 dBm) inside the cascade, and exporting that placeholder sum
-        # would let a P1dB requirement pass on a chain with no P1dB data.
-        if any("p1db_dbm" in s for s in arch.rf.rx_stages):
+        # would let a P1dB requirement pass on a chain with no P1dB data. The
+        # value is tested, not the key: chains built from trm components carry
+        # p1db_dbm on every stage, set to the documented 100 dBm ideal when the
+        # component gave none.
+        if any(
+            float(s.get("p1db_dbm", P1DB_IDEAL_DBM)) < P1DB_IDEAL_DBM for s in arch.rf.rx_stages
+        ):
             metrics["cascade_ip1db_dbm"] = float(cascade_metrics["ip1db_dbm"])
             metrics["cascade_op1db_dbm"] = float(cascade_metrics["op1db_dbm"])
         # Override NF in context so link budget uses cascaded value
@@ -152,7 +162,7 @@ def evaluate_case(
                 gain_db=float(s["gain_db"]),
                 noise_figure_db=float(s["nf_db"]),
                 iip3_dbm=float(s.get("iip3_dbm", 100.0)),
-                p1db_dbm=float(s.get("p1db_dbm", 100.0)),
+                p1db_dbm=float(s.get("p1db_dbm", P1DB_IDEAL_DBM)),
             )
             for i, s in enumerate(arch.rf.tx_stages)
         ]
