@@ -2363,6 +2363,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#which-snr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which SNR
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-maneuver-fit-stops" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the maneuver fit stops
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-snr-convention" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2631,6 +2653,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#which-snr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which SNR
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-maneuver-fit-stops" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the maneuver fit stops
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-snr-convention" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2756,16 +2800,41 @@ from an aperture.</p>
 \Delta R = \frac{\alpha c}{2B}
 \]</div>
 <div class="arithmatex">\[
-\sigma_\theta = \frac{\theta_{3dB}}{k_m \sqrt{2\,\mathrm{SNR}}}, \qquad
-\theta_\phi = \frac{\theta_B}{\cos\phi}
+\sigma_\theta = \frac{\theta_{3dB}}{k_m \sqrt{2\,\mathrm{SNR}}}
 \]</div>
 <p>with <span class="arithmatex">\(k_m \approx 1.6\)</span> the monopulse difference-pattern slope. The angle form is
 derived for SNR &gt; 13 dB; below that the monopulse ratio is a biased estimate of
 the angle and the variance is optimistic. <code>monopulse_snr_ok</code> reports whether the
 case sits above the floor rather than silently extrapolating.</p>
+<p><span class="arithmatex">\(\theta_{3dB}\)</span> here is the beamwidth <strong>at the scan angle</strong>, which is what the
+antenna model reports. Curry Eq. (8.9)'s scan broadening
+<span class="arithmatex">\(\theta_\phi = \theta_B / \cos\phi\)</span> is therefore already in the number and this
+chain must not apply it again. Until v0.15.0 it did, squaring the factor on
+azimuth (4x at a 75 degree scan) and inventing one on elevation, which does not
+broaden at all because the scan is azimuth-only. <code>scan_broadened_beamwidth_deg</code>
+remains available for a caller holding a broadside figure.</p>
+<h3 id="which-snr">Which SNR<a class="headerlink" href="#which-snr" title="Permanent link">&para;</a></h3>
+<p>The measurement SNR is <code>snr_measurement_db</code>, not <code>snr_integrated_db</code>. The two
+differ by the CFAR loss, which is a <em>detection threshold</em> penalty rather than a
+reduction in received signal power and so has no place in
+<span class="arithmatex">\(\Delta R/\sqrt{2\,\mathrm{SNR}}\)</span>: selecting a CFAR detector used to inflate every
+measurement sigma and flip <code>monopulse_snr_ok</code> on a quantity POMR Eq. (18.63) is
+not derived against. One approximation remains and is deliberate: for a
+noncoherent dwell the integration term is a reduction in <em>required</em> SNR, used
+here as a design-time proxy for the estimator's effective SNR.</p>
 <p>Thermal angle error combines in quadrature with the hardware pointing error from
 <code>models/antenna/errors.py</code>, so phase-shifter bits and calibration residue
 propagate all the way through to track accuracy.</p>
+<h3 id="where-the-maneuver-fit-stops">Where the maneuver fit stops<a class="headerlink" href="#where-the-maneuver-fit-stops" title="Permanent link">&para;</a></h3>
+<p><span class="arithmatex">\(\sigma_v = \kappa_1(\Gamma_D) A_{max}\)</span> lets a design state a physical maneuver
+instead of a process-noise variance, but POMR fits <span class="arithmatex">\(\kappa_1\)</span> only over
+<span class="arithmatex">\(0.01 \le \Gamma_D \le 10\)</span>. The quadratic is concave in <span class="arithmatex">\(\log_{10}\Gamma_D\)</span> and
+crosses zero at <span class="arithmatex">\(\Gamma_D = 5.2\times10^4\)</span>, past which it returns a negative
+process-noise sigma. A 4 g target on a 10 s revisit measured to 5 cm reaches
+<span class="arithmatex">\(8\times10^4\)</span>, so this is an ordinary corner of a trade study rather than an
+exotic one. The fit is floored at 1% of the peak maneuver, and
+<code>track_fit_extrapolated_{range,crossrange}</code> marks every case outside the fitted
+band so a sweep can see which of its points are extrapolating.</p>
 <h3 id="the-snr-convention">The SNR convention<a class="headerlink" href="#the-snr-convention" title="Permanent link">&para;</a></h3>
 <p>Two conventions appear in the literature and differ by a factor of two:</p>
 <table>
