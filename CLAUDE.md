@@ -82,7 +82,7 @@ class ModelBlock(Protocol):
 - Antenna: `g_peak_db`, `beamwidth_az_deg`, `beamwidth_el_deg`, `sll_db`, `scan_loss_db`
 - Comms: `eirp_dbw`, `path_loss_db`, `snr_rx_db`, `link_margin_db`
 - Radar: `snr_single_pulse_db`, `snr_required_db`, `snr_margin_db`, `pd`, `pfa`
-- RF Cascade: `cascade_nf_db`, `cascade_gain_db`, `cascade_iip3_dbm`, `cascade_oip3_dbm`, `cascade_ip1db_dbm`, `cascade_op1db_dbm` (when a stage sets `p1db_dbm`), `cascade_sfdr_db`, `cascade_mds_dbm`
+- RF Cascade: `cascade_nf_db`, `cascade_gain_db`, `cascade_iip3_dbm`, `cascade_oip3_dbm`, `cascade_ip1db_dbm`, `cascade_op1db_dbm` (when a stage states `p1db_dbm` below the 100 dBm ideal), `cascade_sfdr_db`, `cascade_mds_dbm`
 - Digital: `adc_enob`, `adc_snr_db`, `bf_data_rate_gbps`, `bf_compute_gops`, `processing_margin_db`, `fpga_utilization_pct`
 - Reliability: `trm_mtbf_hours`, `array_mtbf_hours`, `expected_failed_elements`, `array_availability`
 - SWaP-C: `prime_power_w`, `weight_kg`, `cost_usd`

@@ -13,10 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cascade_ip1db_dbm` and `cascade_op1db_dbm`, beside the IP3 metrics it
   already returned, so requirements (and sysml2kit verification bindings)
   can target P1dB directly. The value is the reciprocal-sum cascade from
-  `cascade_p1db`. The keys are emitted only when at least one RX stage sets
-  `p1db_dbm`: unstated stages count as ideal (100 dBm) inside the cascade,
-  and exporting that placeholder sum would let a P1dB requirement pass on a
-  chain with no compression data.
+  `cascade_p1db`. The keys are emitted only when at least one RX stage states
+  a `p1db_dbm` below the 100 dBm ideal. Unstated stages count as ideal inside
+  the cascade, and so do `trm` components left at their 100 dBm default, which
+  `chain_to_stages` writes onto every stage; exporting that placeholder sum
+  would let a P1dB requirement pass on a chain with no compression data.
 
 ## [0.14.1] - 2026-10-04
 
