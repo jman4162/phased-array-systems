@@ -121,12 +121,16 @@ def evaluate_case(
                 "cascade_gain_db": float(cascade_metrics["total_gain_db"]),
                 "cascade_iip3_dbm": float(cascade_metrics["iip3_dbm"]),
                 "cascade_oip3_dbm": float(cascade_metrics["oip3_dbm"]),
-                "cascade_ip1db_dbm": float(cascade_metrics["ip1db_dbm"]),
-                "cascade_op1db_dbm": float(cascade_metrics["op1db_dbm"]),
                 "cascade_mds_dbm": float(cascade_metrics["mds_dbm"]),
                 "cascade_sfdr_db": float(cascade_metrics["sfdr_db"]),
             }
         )
+        # Only when some stage states a compression point. Unstated stages are
+        # ideal (100 dBm) inside the cascade, and exporting that placeholder sum
+        # would let a P1dB requirement pass on a chain with no P1dB data.
+        if any("p1db_dbm" in s for s in arch.rf.rx_stages):
+            metrics["cascade_ip1db_dbm"] = float(cascade_metrics["ip1db_dbm"])
+            metrics["cascade_op1db_dbm"] = float(cascade_metrics["op1db_dbm"])
         # Override NF in context so link budget uses cascaded value
         context["cascade_nf_db"] = cascade_metrics["total_nf_db"]
         # Expose IIP3 so the link budget can fold IM3 into an SNDR when the

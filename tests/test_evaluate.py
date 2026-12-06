@@ -275,6 +275,24 @@ class TestRFCascadeIntegration:
         # The beamformer, behind 23 dB of gain, sets the chain: -16 - 23 = -39 dBm
         assert metrics["cascade_ip1db_dbm"] == pytest.approx(-39.0, abs=0.05)
 
+    def test_cascade_p1db_not_exported_without_data(self, sample_scenario):
+        """Stages without p1db_dbm count as ideal (100 dBm) inside the cascade.
+        Exported, that placeholder sum (79 dBm for the golden chain) would pass
+        any P1dB requirement on a chain whose compression point was never
+        specified, so the keys appear only when some stage states one."""
+        stages = [
+            {"name": "lna", "gain_db": 23.0, "nf_db": 2.2},
+            {"name": "beamformer", "gain_db": 10.0, "nf_db": 8.0},
+        ]
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0, rx_stages=stages),
+        )
+        metrics = evaluate_case(arch, sample_scenario)
+        assert "cascade_iip3_dbm" in metrics
+        assert "cascade_ip1db_dbm" not in metrics
+        assert "cascade_op1db_dbm" not in metrics
+
     def test_cascade_nf_reasonable(self, cascade_architecture, sample_scenario):
         """Cascaded NF should be dominated by first stage but higher."""
         metrics = evaluate_case(cascade_architecture, sample_scenario)
