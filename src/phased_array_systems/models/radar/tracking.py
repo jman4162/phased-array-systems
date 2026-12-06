@@ -322,7 +322,7 @@ def process_noise_from_maneuver(gamma_d: float, accel_max_ms2: float) -> float:
     Lets the caller state a physical maneuver ("the target pulls 4 g") instead
     of tuning a process-noise variance. POMR fits the curve over
     0.01 <= Gamma_D <= 10; outside that band the fit is extrapolated and the
-    caller should treat the result as indicative --
+    caller should treat the result as indicative.
     :func:`deterministic_tracking_index_is_extrapolated` reports which side of
     the band a case is on.
 

@@ -94,12 +94,17 @@ There is a floor as well, and it is numerical rather than physical. The response
 at the target Doppler is *exactly* zero at zero Doppler and at every blind speed,
 so the improvement factor is zero and its logarithm is $-\infty$. That is the correct
 limit and an unusable metric, since it serializes as `-Infinity` and reaches the
-track-accuracy chain as a zero linear SNR. A target in the null, with its
-normalized Doppler within `NULL_DOPPLER_TOLERANCE_RAD` (1e-9 rad) of a multiple
-of $2\pi$, is reported at `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB), its SCR and SCNR
-are capped there, and `mti_target_nulled` is set. A target near the null but
-outside it is attenuated as computed, on both the clutter and the thermal path,
-and is never credited more than the Doppler-averaged figure.
+track-accuracy chain as a zero linear SNR. Just outside the null the
+attenuation is finite but runs to hundreds of dB, which breaks the track chain
+the same way. The canceller may therefore take a target's SCNR no lower than
+$\min(\mathrm{SCNR}_{\text{pre}} - 60\ \text{dB},\ -60\ \text{dB})$, where
+$\mathrm{SCNR}_{\text{pre}}$ is the SCNR without the canceller, and the SCR
+likewise (`MTI_IMPROVEMENT_FLOOR_DB`). This applies to every target, so the
+metrics fall continuously to the floor as the velocity nears a blind speed, and
+`mti_target_nulled` is set where the floor binds. The null itself is zero Doppler
+or a blind speed to within `NULL_DOPPLER_TOLERANCE_RAD` (1e-9 rad). A known
+velocity is never credited more than the Doppler-averaged figure, on either the
+clutter or the thermal path.
 
 `mti_n_pulse` is bounded at `MAX_VALIDATED_N_PULSE` (8). The residue evaluation
 below is validated over $N = 2 \ldots 8$; the branch between its two forms is not
@@ -155,8 +160,8 @@ at the target Doppler in place of the average $G$, together with
 awarded the full improvement factor and reported $P_d \approx 1$ while the
 canceller was nulling it along with the clutter. A target *at* a null (including
 zero radial velocity, which is an ordinary crossing target rather than a corner
-case) is floored and flagged with `mti_target_nulled` rather than reported as
-$-\infty$.
+case) is held at the floor and flagged with `mti_target_nulled` rather than
+reported as $-\infty$.
 
 ## Worked case: ARSR-3
 

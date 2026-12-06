@@ -165,14 +165,15 @@ SERIES_MAX_U = 2.0
 # the guard stays honest about the domain it covers.
 MAX_VALIDATED_N_PULSE = 8
 
-# Improvement factor reported for a target in the canceller's null, in dB.
-# mti_target_gain is zero at zero Doppler and at every blind speed (to within
-# NULL_DOPPLER_TOLERANCE_RAD), so the improvement factor is zero there and its log is
-# -inf. That is the correct limit and an unusable metric: it serializes as
-# -Infinity, which is not valid strict JSON, and it makes range_sigma_m raise on
-# a zero linear SNR once track accuracy is enabled. Only a true null is reported
-# at this value, flagged with mti_target_nulled; a finite attenuation, however
-# deep, is reported as computed.
+# Floor on what the canceller can do to a target, in dB. mti_target_gain is zero
+# at zero Doppler and at every blind speed (to within NULL_DOPPLER_TOLERANCE_RAD),
+# so the improvement factor is zero there and its log is -inf, and just outside
+# the null the attenuation runs to hundreds of dB. The limit is correct and the
+# metric unusable: -Infinity is not valid strict JSON, and a -500 dB measurement
+# SNR underflows the tracking index. RadarModel therefore lets the canceller take
+# a target's SCNR and SCR no lower than min(pre-canceller value + this, this),
+# sets mti_target_nulled where that binds, and reports mti_improvement_db and
+# mti_target_snr_loss_db clamped at this value and its negative.
 MTI_IMPROVEMENT_FLOOR_DB = -60.0
 
 # Distance, in normalized Doppler (rad), from the nearest multiple of 2 pi
@@ -339,6 +340,8 @@ def mti_improvement_factor_at_doppler(
     """
     if sigma_omega_rad < 0:
         raise ValueError("sigma_omega_rad must be >= 0")
+    if n_pulse < 2:
+        raise ValueError("n_pulse must be >= 2")
     if doppler_in_null(normalized_doppler_rad):
         return 0.0
     gain = mti_target_gain(n_pulse, normalized_doppler_rad)

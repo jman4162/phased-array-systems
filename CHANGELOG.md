@@ -90,8 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was accepted, awarding a single-pulse dwell 57 dB of three-pulse improvement.
   All three are now `model_validator` checks, as are `target_radial_velocity_ms`
   or a non-default `mti_improvement_limit_db` without `mti_n_pulse` (both
-  silently ignored), and a clutter spread that cancels perfectly with no improvement
-  ceiling: zero, or small enough that the residue underflows (an infinite
+  silently ignored), a non-finite `target_radial_velocity_ms` or
+  `mti_improvement_limit_db`, and a clutter
+  spread that cancels perfectly with no improvement ceiling: zero, or small enough that the residue underflows (an infinite
   improvement written to the metrics, which `json.dump` serializes as
   `Infinity`). `RadarModel` raises on a dwell shorter
   than its canceller instead of clamping it to one output, because `model_copy`
@@ -106,7 +107,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   canceller's improvement. Swept objects are now rebuilt through
   `model_validate`, and rejected sweep points are skipped like any other invalid
   combination. Only a validation failure is skipped: a misspelled field or path
-  still raises.
+  still raises. Skipped points are counted in a warning per parameter, and a
+  sweep with no valid points raises a `ValueError` naming the parameters, which
+  `pasys sensitivity` prints before exiting 1. It does the same for a misspelled
+  path and for a sweep that keeps fewer than two valid points per parameter,
+  where `compute_sensitivity_coefficients` now returns an empty frame with its
+  columns instead of one that raised `KeyError`.
 - **`pasys sensitivity --metric` was ignored** (`cli.py`). The sweep tracked
   `oat_sensitivity`'s default comms metrics, so a radar metric such as
   `snr_margin_db` printed a header and no rows. The requested metric is now
@@ -139,7 +145,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pd_achieved` near 1.0 while the canceller was nulling it along with the clutter.
   The response reaches the thermal SNR as well as the SCR: the canceller passes
   noise with power gain G and the target with |H|^2, so the target loses
-  10 log10(G / |H|^2) dB, emitted as `mti_target_snr_loss_db`. Both paths are
+  10 log10(G / |H|^2) dB, emitted as `mti_target_snr_loss_db` (reported up to
+  60 dB). Both paths are
   penalty only. At a favourable Doppler |H|^2 / G reaches 2 for a two-pulse
   canceller and 8/3 for a three-pulse, but that is the canceller combining pulses
   coherently, and the integration budget already treats its outputs as
@@ -156,26 +163,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   44% at 60 degrees, and so reported an optimistic frame time and
   `timeline_occupancy`.
 
-- `mti_target_nulled`, true when the target sits in the canceller's null: its
-  normalized Doppler is within `NULL_DOPPLER_TOLERANCE_RAD` (1e-9 rad, 1.6e-10 of
-  the blind-speed interval) of a multiple of 2 pi. The test is on the Doppler
-  rather than on |H|^2 / G because |H|^2 grows like omega^(2(N-1)), so any fixed
-  gain threshold covers a wider band for a longer canceller.
-  `mti_target_gain` is zero at zero Doppler and at every blind speed, so the
-  improvement factor is zero there and its log is -inf. That is the right limit
-  and an unusable metric: it serialized as `-Infinity`, which no strict JSON
-  reader accepts, and it reached `range_sigma_m` as a zero linear SNR, aborting
-  the case with "snr_db must give positive linear SNR" whenever
-  `target_accel_max_ms2` was also set. A zero radial velocity is an ordinary
-  crossing target, not just the blind-speed corner. A nulled target's improvement
-  is reported at `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and its `scr_db` and
-  single-pulse SCNR are capped there, so Pd, margin, detection range, track
-  accuracy and an SCR requirement cannot treat it as received. A finite attenuation, however deep, is applied as computed, so Pd
-  falls smoothly as the velocity approaches a blind speed. `mti_target_gain` is
-  computed from the binomial closed form (2 sin(omega/2))^(2(N-1)), which keeps
-  full relative accuracy near a null where a weighted sum of the taps does not
-  (for N = 8 at omega = 1e-3 the sum gives 6.5e-30 against a true 1e-42). The
-  null needs a tolerance because sin(2 pi) evaluates to 2.4e-16 rather than zero, and a bare
+- **A floor on what the canceller can do to a target** (`MTI_IMPROVEMENT_FLOOR_DB`,
+  -60 dB) and `mti_target_nulled`. `mti_target_gain` is zero at zero Doppler and
+  at every blind speed, so the improvement factor is zero there and its log is
+  -inf. That is the right limit and an unusable metric: it serialized as
+  `-Infinity`, which no strict JSON reader accepts, and it reached `range_sigma_m`
+  as a zero linear SNR, aborting the case whenever `target_accel_max_ms2` was
+  also set. Just outside the null the attenuation is finite but runs to hundreds
+  of dB, which underflowed the tracking index and aborted the track chain the
+  same way. A zero radial velocity is an ordinary crossing target, not just the
+  blind-speed corner. The canceller may now take a target's SCNR no lower than
+  min(its pre-canceller SCNR - 60 dB, -60 dB), and its `scr_db` likewise, for every
+  target, so the metrics fall continuously to the floor as the velocity nears a
+  blind speed and the null is their limit. Bounding the attenuation instead would
+  leave a strong close-range target detectable in the null.
+  `mti_improvement_db` and `mti_target_snr_loss_db` are reported clamped at
+  -60 dB and 60 dB; the detection budget uses the full response.
+  `mti_target_nulled` is true when the floor binds. The null itself is decided on
+  the Doppler, within `NULL_DOPPLER_TOLERANCE_RAD` (1e-9 rad) of a multiple of
+  2 pi, rather than on |H|^2 / G, because |H|^2 grows like omega^(2(N-1)) and a
+  fixed gain threshold covers a wider band for a longer canceller.
+  `mti_target_gain` is computed from the binomial closed form
+  (2 sin(omega/2))^(2(N-1)), which keeps full relative accuracy near a null where
+  a weighted sum of the taps does not (for N = 8 at omega = 1e-3 the sum gives
+  6.5e-30 against a true 1e-42). The null needs a tolerance because sin(2 pi)
+  evaluates to 2.4e-16 rather than zero, and a bare
   `gain > 0` test awarded a blind-speed target the full ceiling.
 
 ### Changed
@@ -201,8 +213,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the residue underflows) with `mti_improvement_limit_db: null`.
 - OAT sensitivity sweeps skip points the model validators reject, including the
   non-integer values `linspace` produces for an integer field such as
-  `n_pulses`. Those points used to run with the invalid value. A misspelled
-  sweep parameter raises.
+  `n_pulses`. Those points used to run with the invalid value. Each skipped
+  point is counted in a warning, and a misspelled sweep parameter raises.
 - Radar metrics carry `beamwidth_fallback_used`.
 - `beamwidth_el_broadside_deg` is measured from the clean unsteered taper, as
   `beamwidth_az_broadside_deg` already was, instead of being aliased to the

@@ -1270,3 +1270,12 @@ class TestScanConversionsInvertEachOther:
 
         assert scan_broadened_width_deg(338.0, 0.0) == 338.0
         assert scan_broadened_width_deg(338.0, 45.0) == 338.0
+
+
+@pytest.mark.parametrize("name", ["scan_broadened_width_deg", "broadside_width_from_scanned_deg"])
+def test_width_conversions_propagate_nan(name):
+    """min and max return their first argument against NaN, so NaN came back
+    as 180 or 0 degrees."""
+    from phased_array_systems.models.antenna import beamwidths
+
+    assert math.isnan(getattr(beamwidths, name)(float("nan"), 30.0))

@@ -181,12 +181,13 @@ class TestSweptCasesAreValidated:
             mti_n_pulse=3,
             clutter_type="ground",
         )
-        df = oat_sensitivity(
-            arch,
-            scenario,
-            {"scenario.n_pulses": [1, 5]},
-            metric_keys=["n_pulses_effective"],
-        )
+        with pytest.warns(UserWarning, match=r"scenario\.n_pulses: skipped 2 of 5"):
+            df = oat_sensitivity(
+                arch,
+                scenario,
+                {"scenario.n_pulses": [1, 5]},
+                metric_keys=["n_pulses_effective"],
+            )
         # linspace(1, 5, 5) = 1..5; 1 and 2 cannot carry a 3-pulse canceller
         assert sorted(df["value"]) == [3.0, 4.0, 5.0]
         assert list(df["n_pulses_effective"]) == [1, 2, 3]
@@ -196,7 +197,10 @@ class TestSweptCasesAreValidated:
             array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
             rf=RFChainConfig(tx_power_w_per_elem=1.0),
         )
-        df = oat_sensitivity(arch, baseline_scenario, {"rf.pa_efficiency": [0.5, 1.5]}, n_steps=3)
+        with pytest.warns(UserWarning, match=r"rf\.pa_efficiency: skipped 1 of 3"):
+            df = oat_sensitivity(
+                arch, baseline_scenario, {"rf.pa_efficiency": [0.5, 1.5]}, n_steps=3
+            )
         # pa_efficiency is bounded le=1: 1.5 evaluates without error (it just
         # reports less DC power than RF out), so only the validator stops it
         assert list(df["value"]) == [0.5, 1.0]
@@ -234,3 +238,46 @@ class TestRadarScenarioSweepsSurviveTheRebuild:
             n_steps=3,
         )
         assert sorted(df["value"]) == [40e3, 50e3, 60e3]
+
+
+class TestSkippedSweepPointsAreReported:
+    """With the default subarray constraint, nx above 8 must be a multiple of 8."""
+
+    @pytest.fixture
+    def constrained_arch(self):
+        return Architecture(
+            array=ArrayConfig(nx=8, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+        )
+
+    def test_partly_rejected_sweep_warns_with_a_count(self, constrained_arch, baseline_scenario):
+        """array.nx over [4, 16] in 4 steps gives 4, 8, 12, 16; 12 is rejected."""
+        with pytest.warns(UserWarning, match=r"array\.nx: skipped 1 of 4"):
+            df = oat_sensitivity(
+                constrained_arch, baseline_scenario, {"array.nx": [4, 16]}, n_steps=4
+            )
+        assert sorted(df["value"]) == [4, 8, 16]
+
+    def test_sweep_with_no_valid_points_names_the_parameter(
+        self, constrained_arch, baseline_scenario
+    ):
+        """10, 15, 20, 25, 30 are all rejected. It used to return a frame with
+        no columns, and compute_sensitivity_coefficients raised
+        KeyError('parameter')."""
+        with pytest.raises(ValueError, match=r"array\.nx"), pytest.warns(UserWarning):
+            oat_sensitivity(constrained_arch, baseline_scenario, {"array.nx": [10, 30]}, n_steps=5)
+
+
+class TestSweepsTooThinForACoefficient:
+    def test_coefficients_of_a_one_point_sweep_keep_their_columns(self):
+        """One valid point per parameter gives no coefficient; the frame used
+        to have no columns, so coeffs['metric'] raised KeyError."""
+        import pandas as pd
+
+        df = pd.DataFrame([{"parameter": "array.nx", "value": 16.0, "g_peak_db": 20.0}])
+        coeffs = compute_sensitivity_coefficients(df)
+        assert coeffs.empty
+        assert "metric" in coeffs.columns
+
+    def test_empty_parameter_set_returns_an_empty_frame(self, baseline_arch, baseline_scenario):
+        assert oat_sensitivity(baseline_arch, baseline_scenario, {}).empty

@@ -146,6 +146,7 @@ class RadarDetectionScenario(ScenarioBase):
     mti_improvement_limit_db: float | None = Field(
         default=60.0,
         gt=0,
+        allow_inf_nan=False,
         description=(
             "System-limited MTI improvement ceiling (dB). The canceller model is "
             "unbounded and passes 200 dB for a narrow spectrum and a long canceller; "
@@ -156,6 +157,7 @@ class RadarDetectionScenario(ScenarioBase):
     )
     target_radial_velocity_ms: float | None = Field(
         default=None,
+        allow_inf_nan=False,
         description=(
             "Target radial velocity (m/s). When set, the canceller is credited its "
             "actual response at the target Doppler instead of the Doppler-averaged "

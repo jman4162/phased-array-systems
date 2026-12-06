@@ -85,8 +85,10 @@ class RadarModel:
             arch: Architecture configuration
             scenario: Radar detection scenario
             context: Additional context (may include antenna metrics):
-                - g_peak_db: Antenna gain (uses this if provided)
-                - scan_loss_db: Scan loss (uses this if provided)
+                - g_peak_db: Antenna gain at the scan angle, scan loss already
+                  removed (uses this if provided)
+                - scan_loss_db: Scan loss, applied only when g_peak_db is
+                  absent and the boresight directivity is used instead
                 - beamwidth_az_deg: Azimuth beamwidth (for clutter cell)
                 - beamwidth_el_deg: Elevation beamwidth (for clutter cell)
 
@@ -277,8 +279,11 @@ class RadarModel:
         # the SCR that the detection budget consumes.
         mti_improvement_db = 0.0
         mti_thermal_loss_db = 0.0
-        mti_target_nulled = False
         mti_metrics: MetricsDict = {}
+        # Set when a canceller runs: the SCNR and SCR the canceller can take the
+        # target down to (see where they are applied, after the SCNR).
+        mti_scnr_floor_db: float | None = None
+        mti_scr_floor_db = 0.0
         if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
             from phased_array_systems.models.radar.mti import (
                 MTI_IMPROVEMENT_FLOOR_DB,
@@ -338,19 +343,20 @@ class RadarModel:
                 # noise with power gain G and the target with |H(omega_d)|^2, so
                 # the target's SNR changes by |H|^2 / G. Crediting the response
                 # to the SCR alone left a target near a blind speed detected
-                # whenever the clutter was weak.
+                # whenever the clutter was weak. Zero Doppler and the blind
+                # speeds (see NULL_DOPPLER_TOLERANCE_RAD) remove the target.
                 relative_gain = mti_target_gain(scenario.mti_n_pulse, omega_d) / mti_signal_gain(
                     scenario.mti_n_pulse
                 )
-                if doppler_in_null(omega_d):
-                    # Zero Doppler or a blind speed, decided on the Doppler
-                    # (see NULL_DOPPLER_TOLERANCE_RAD). Anything outside it is a
-                    # finite attenuation and is applied as computed.
-                    mti_target_nulled = True
-                    mti_thermal_loss_db = -MTI_IMPROVEMENT_FLOOR_DB
+                if doppler_in_null(omega_d) or relative_gain <= 0.0:
+                    mti_thermal_loss_db = math.inf
                 elif relative_gain < 1.0:
                     mti_thermal_loss_db = -10.0 * math.log10(relative_gain)
-                mti_metrics["mti_target_snr_loss_db"] = mti_thermal_loss_db
+                # Reported to the floor, so it rises monotonically to the null;
+                # the detection budget below uses the full response.
+                mti_metrics["mti_target_snr_loss_db"] = min(
+                    mti_thermal_loss_db, -MTI_IMPROVEMENT_FLOOR_DB
+                )
                 # Reported only when the velocity is known; without it the
                 # answer is unknown, and False would pass a "not near blind"
                 # requirement on no evidence.
@@ -379,33 +385,38 @@ class RadarModel:
                 mti_improvement_db = improvement_db
                 mti_metrics["mti_improvement_limited"] = False
 
-            # A nulled target's improvement is reported at the floor. The floor
-            # is not physical, it is numerical: the true figure is zero (log
-            # -inf), which json.dump writes as -Infinity and which makes
-            # range_sigma_m raise once track accuracy is on. Only a true null
-            # reaches it; a finite attenuation is reported as computed.
-            if mti_target_nulled or improvement_db == -math.inf:
-                mti_improvement_db = MTI_IMPROVEMENT_FLOOR_DB
-                mti_target_nulled = True
-            mti_metrics["mti_target_nulled"] = mti_target_nulled
-
+            # The floor is numerical, not physical. In the null the improvement
+            # and the target's SNR are zero (log -inf), and just outside it they
+            # are hundreds of dB down: -Infinity is not valid JSON, and a -500 dB
+            # measurement SNR underflows the tracking index and aborts the
+            # track chain. The canceller may therefore take the SCNR no lower
+            # than min(pre-canceller SCNR - 60 dB, -60 dB), and the SCR
+            # likewise. Applied to every target, so the metrics fall
+            # continuously to the floor as the velocity nears a blind speed and
+            # the null is their limit. Bounding the attenuation instead would
+            # leave a strong close-range target detectable in the null. The
+            # floor sits 60 dB under a weak target's own SCNR rather than at it,
+            # so a canceller loss on a target already below -60 dB is still
+            # shown instead of erased.
+            mti_scnr_floor_db = min(
+                compute_scnr(snr_single_db, scr_db) + MTI_IMPROVEMENT_FLOOR_DB,
+                MTI_IMPROVEMENT_FLOOR_DB,
+            )
+            mti_scr_floor_db = min(scr_db + MTI_IMPROVEMENT_FLOOR_DB, MTI_IMPROVEMENT_FLOOR_DB)
             scr_db += mti_improvement_db
-            if mti_target_nulled:
-                # The floored improvement is not a real figure, so scr_in + floor
-                # is not a real SCR either; a nulled target has none to report.
-                scr_db = min(scr_db, MTI_IMPROVEMENT_FLOOR_DB)
+            mti_improvement_db = max(mti_improvement_db, MTI_IMPROVEMENT_FLOOR_DB)
 
         # Compute SCNR (signal-to-clutter-plus-noise ratio). snr_single_db stays
         # the radar-equation figure in the metrics; the canceller's effect on
         # the target enters here.
         scnr_db = compute_scnr(snr_single_db - mti_thermal_loss_db, scr_db)
-        if mti_target_nulled:
-            # A target in the null is gone from the canceller output. The floor
-            # values above keep the metrics finite, but a close-range target's
-            # raw SNR could beat them, so no downstream figure (Pd, margin,
-            # detection range, track accuracy) may treat it as received above
-            # the floor.
-            scnr_db = min(scnr_db, MTI_IMPROVEMENT_FLOOR_DB)
+        if mti_scnr_floor_db is not None:
+            # True when the floor binds: the canceller took the target 60 dB
+            # or more below its own SCNR and below -60 dB, in the null or
+            # close enough that nothing usable is left.
+            mti_metrics["mti_target_nulled"] = bool(scnr_db < mti_scnr_floor_db)
+            scnr_db = max(scnr_db, mti_scnr_floor_db)
+            scr_db = max(scr_db, mti_scr_floor_db)
 
         # CFAR loss
         cfar_loss = 0.0

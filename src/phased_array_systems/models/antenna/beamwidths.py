@@ -46,7 +46,7 @@ def scan_broadened_width_deg(broadside_deg: float, scan_angle_deg: float) -> flo
     its domain and sin(theta_B / 2) is no longer monotonic (338 degrees mapped
     to 22).
     """
-    if broadside_deg >= 180.0:
+    if math.isnan(broadside_deg) or broadside_deg >= 180.0:
         return broadside_deg
     scan = min(abs(scan_angle_deg), 90.0)
     u0 = math.sin(math.radians(scan))
@@ -66,7 +66,7 @@ def broadside_width_from_scanned_deg(scanned_deg: float, scan_angle_deg: float) 
     clipping boundary. The broadside width is 2 arcsin(h); at zero scan this
     returns its input.
     """
-    if scanned_deg >= 180.0:
+    if math.isnan(scanned_deg) or scanned_deg >= 180.0:
         return scanned_deg
     scan = min(abs(scan_angle_deg), 90.0)
     u0 = math.sin(math.radians(scan))
