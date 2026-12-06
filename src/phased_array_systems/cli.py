@@ -707,6 +707,7 @@ def cmd_sensitivity(args: argparse.Namespace) -> int:
     """Execute OAT sensitivity analysis."""
     from phased_array_systems.io import load_config
     from phased_array_systems.trades.sensitivity import (
+        DEFAULT_METRIC_KEYS,
         compute_sensitivity_coefficients,
         oat_sensitivity,
     )
@@ -750,13 +751,18 @@ def cmd_sensitivity(args: argparse.Namespace) -> int:
 
     print(f"Running OAT sensitivity: {len(param_ranges)} parameters, {args.steps} steps each")
 
-    # Track the requested metric; oat_sensitivity's defaults are comms metrics,
-    # so a radar metric such as snr_margin_db would otherwise produce no rows.
+    # Track the defaults plus the requested metric. The defaults are comms
+    # metrics, so a radar metric such as snr_margin_db would otherwise produce
+    # no rows; passing the requested metric alone cut every saved sweep down to
+    # one column, because --metric always has a value.
+    metric_keys = list(DEFAULT_METRIC_KEYS)
+    if args.metric and args.metric not in metric_keys:
+        metric_keys.append(args.metric)
     sweep_df = oat_sensitivity(
         arch,
         scenario,
         param_ranges,
-        metric_keys=[args.metric] if args.metric else None,
+        metric_keys=metric_keys,
         requirements=requirements,
         n_steps=args.steps,
     )

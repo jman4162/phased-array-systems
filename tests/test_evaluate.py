@@ -1163,7 +1163,7 @@ class TestBeamwidthResolution:
         az, el, fallback = self._resolve(
             {"beamwidth_az_deg": 4.0, "beamwidth_el_deg": 3.0}, at_scan=False
         )
-        assert az == pytest.approx(2.0, rel=1e-3)  # 4 * cos(60), to first order
+        assert az == pytest.approx(2.0, rel=5e-3)  # 4 * cos(60), to first order
         assert el == 3.0
         assert fallback is True
 
@@ -1246,3 +1246,27 @@ class TestScanBroadeningStaysBoundedNearEndfire:
         )
         metrics = PhasedArrayAdapter()._evaluate_analytical(arch, scenario, 85.0)
         assert metrics["beamwidth_az_deg"] < 25.0
+
+
+class TestScanConversionsInvertEachOther:
+    @pytest.mark.parametrize("broadside", [2.0, 6.33, 20.0, 60.0, 120.0])
+    @pytest.mark.parametrize("scan", [0.0, 30.0, 60.0, 85.0, 89.9])
+    def test_round_trip(self, broadside, scan):
+        """The inverse placed the scanned edges symmetrically about the scan
+        angle; the forward map is asymmetric, so at 85 degrees a 6.33-degree
+        beam came back as 1.92."""
+        from phased_array_systems.models.antenna.beamwidths import (
+            broadside_width_from_scanned_deg,
+            scan_broadened_width_deg,
+        )
+
+        scanned = scan_broadened_width_deg(broadside, scan)
+        assert broadside_width_from_scanned_deg(scanned, scan) == pytest.approx(broadside, rel=1e-9)
+
+    def test_beam_wider_than_a_hemisphere_is_returned_unchanged(self):
+        """0.886/(N d) passes 180 degrees for N d < 0.28 wavelengths, where
+        sin(width/2) is no longer monotonic: 338 degrees became 22."""
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        assert scan_broadened_width_deg(338.0, 0.0) == 338.0
+        assert scan_broadened_width_deg(338.0, 45.0) == 338.0

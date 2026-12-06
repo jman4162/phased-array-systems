@@ -78,8 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The track block, the search timeline and the clutter cell now share
   `models/antenna/beamwidths.resolve_beamwidths`. It rejects non-numeric,
   non-finite, zero and negative widths, falls back to the other width convention
-  (converting azimuth with the same direction-cosine broadening as the analytical
-  path) and then to the analytic 0.886/(N d) widths, and sets `beamwidth_fallback_used` whenever it fell back. The fixed
+  (converting azimuth with the direction-cosine broadening the analytical path
+  uses, or its exact inverse) and then to the analytic 0.886/(N d) widths, and sets `beamwidth_fallback_used` whenever it fell back. The fixed
   5-degree placeholder is gone: it is a plausible width for a 20x20 array, so
   results built on it looked real.
 - **MTI configuration errors were found at evaluate time, or not at all**
@@ -89,8 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failure that put `extra="forbid"` on `ScenarioBase`; and `mti_n_pulse > n_pulses`
   was accepted, awarding a single-pulse dwell 57 dB of three-pulse improvement.
   All three are now `model_validator` checks, as are `target_radial_velocity_ms`
-  or an explicit `mti_improvement_limit_db` without `mti_n_pulse` (both silently
-  ignored), and a clutter spread that cancels perfectly with no improvement
+  or a non-default `mti_improvement_limit_db` without `mti_n_pulse` (both
+  silently ignored), and a clutter spread that cancels perfectly with no improvement
   ceiling: zero, or small enough that the residue underflows (an infinite
   improvement written to the metrics, which `json.dump` serializes as
   `Infinity`). `RadarModel` raises on a dwell shorter
@@ -109,7 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still raises.
 - **`pasys sensitivity --metric` was ignored** (`cli.py`). The sweep tracked
   `oat_sensitivity`'s default comms metrics, so a radar metric such as
-  `snr_margin_db` printed a header and no rows.
+  `snr_margin_db` printed a header and no rows. The requested metric is now
+  tracked in addition to the defaults (`DEFAULT_METRIC_KEYS`).
 - `maneuver_lag_m` no longer carries a second copy of
   `variance_reduction_position`, and `evaluate.py` uses `MONOPULSE_SNR_FLOOR_DB`
   instead of a hardcoded 13.0.
@@ -155,8 +156,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   44% at 60 degrees, and so reported an optimistic frame time and
   `timeline_occupancy`.
 
-- `mti_target_nulled`, true when the target sits in the canceller's null to
-  floating-point precision (|H|^2 / G at or below `NULL_GAIN_TOLERANCE`, 1e-12).
+- `mti_target_nulled`, true when the target sits in the canceller's null: its
+  normalized Doppler is within `NULL_DOPPLER_TOLERANCE_RAD` (1e-9 rad, 1.6e-10 of
+  the blind-speed interval) of a multiple of 2 pi. The test is on the Doppler
+  rather than on |H|^2 / G because |H|^2 grows like omega^(2(N-1)), so any fixed
+  gain threshold covers a wider band for a longer canceller.
   `mti_target_gain` is zero at zero Doppler and at every blind speed, so the
   improvement factor is zero there and its log is -inf. That is the right limit
   and an unusable metric: it serialized as `-Infinity`, which no strict JSON
@@ -164,11 +168,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the case with "snr_db must give positive linear SNR" whenever
   `target_accel_max_ms2` was also set. A zero radial velocity is an ordinary
   crossing target, not just the blind-speed corner. A nulled target's improvement
-  is reported at `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and its single-pulse SCNR is
-  capped there, so Pd, margin, detection range and track accuracy cannot treat it
-  as received. A finite attenuation, however deep, is applied as computed, so Pd
-  falls smoothly as the velocity approaches a blind speed. The null needs a
-  tolerance because sin(2 pi) evaluates to 2.4e-16 rather than zero, and a bare
+  is reported at `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and its `scr_db` and
+  single-pulse SCNR are capped there, so Pd, margin, detection range, track
+  accuracy and an SCR requirement cannot treat it as received. A finite attenuation, however deep, is applied as computed, so Pd
+  falls smoothly as the velocity approaches a blind speed. `mti_target_gain` is
+  computed from the binomial closed form (2 sin(omega/2))^(2(N-1)), which keeps
+  full relative accuracy near a null where a weighted sum of the taps does not
+  (for N = 8 at omega = 1e-3 the sum gives 6.5e-30 against a true 1e-42). The
+  null needs a tolerance because sin(2 pi) evaluates to 2.4e-16 rather than zero, and a bare
   `gain > 0` test awarded a blind-speed target the full ceiling.
 
 ### Changed
@@ -189,8 +196,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   index). Both were previously accepted. No shipped config uses either value.
 - MTI misconfiguration is rejected at config load rather than mid-run:
   `mti_n_pulse` without `prf_hz`, with `clutter_type: none`, or greater than
-  `n_pulses`; `target_radial_velocity_ms` or `mti_improvement_limit_db` without
-  `mti_n_pulse`; and a `clutter_velocity_std_ms` of zero (or small enough that
+  `n_pulses`; `target_radial_velocity_ms` or a non-default
+  `mti_improvement_limit_db` without `mti_n_pulse`; and a `clutter_velocity_std_ms` of zero (or small enough that
   the residue underflows) with `mti_improvement_limit_db: null`.
 - OAT sensitivity sweeps skip points the model validators reject, including the
   non-integer values `linspace` produces for an integer field such as

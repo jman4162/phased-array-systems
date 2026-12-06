@@ -282,9 +282,9 @@ class RadarModel:
         if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
             from phased_array_systems.models.radar.mti import (
                 MTI_IMPROVEMENT_FLOOR_DB,
-                NULL_GAIN_TOLERANCE,
                 blind_speed_ms,
                 clutter_spectral_std_hz,
+                doppler_in_null,
                 doppler_shift_hz,
                 mti_improvement_factor,
                 mti_improvement_factor_at_doppler,
@@ -342,11 +342,10 @@ class RadarModel:
                 relative_gain = mti_target_gain(scenario.mti_n_pulse, omega_d) / mti_signal_gain(
                     scenario.mti_n_pulse
                 )
-                if relative_gain <= NULL_GAIN_TOLERANCE:
-                    # In the null to floating-point precision: sin(2 pi k) is
-                    # ~1e-16, not 0, so an exact blind speed lands here rather
-                    # than at exactly zero. Anything above this is a finite
-                    # attenuation (at most 120 dB) and is applied as computed.
+                if doppler_in_null(omega_d):
+                    # Zero Doppler or a blind speed, decided on the Doppler
+                    # (see NULL_DOPPLER_TOLERANCE_RAD). Anything outside it is a
+                    # finite attenuation and is applied as computed.
                     mti_target_nulled = True
                     mti_thermal_loss_db = -MTI_IMPROVEMENT_FLOOR_DB
                 elif relative_gain < 1.0:
@@ -391,6 +390,10 @@ class RadarModel:
             mti_metrics["mti_target_nulled"] = mti_target_nulled
 
             scr_db += mti_improvement_db
+            if mti_target_nulled:
+                # The floored improvement is not a real figure, so scr_in + floor
+                # is not a real SCR either; a nulled target has none to report.
+                scr_db = min(scr_db, MTI_IMPROVEMENT_FLOOR_DB)
 
         # Compute SCNR (signal-to-clutter-plus-noise ratio). snr_single_db stays
         # the radar-equation figure in the metrics; the canceller's effect on

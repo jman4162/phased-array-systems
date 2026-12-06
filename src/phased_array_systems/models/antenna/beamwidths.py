@@ -40,7 +40,14 @@ def scan_broadened_width_deg(broadside_deg: float, scan_angle_deg: float) -> flo
     this gives 20 degrees against 73. The upper edge is clipped at endfire, and
     the scan is clipped to [0, 90] so a value that bypassed the scenario's
     bounds still yields a finite, positive width.
+
+    A width of 180 degrees or more is returned unchanged. The 0.886/(N d)
+    estimate passes 180 degrees for N d < 0.28 wavelengths, where it has left
+    its domain and sin(theta_B / 2) is no longer monotonic (338 degrees mapped
+    to 22).
     """
+    if broadside_deg >= 180.0:
+        return broadside_deg
     scan = min(abs(scan_angle_deg), 90.0)
     u0 = math.sin(math.radians(scan))
     half_du = math.sin(math.radians(broadside_deg) / 2.0)
@@ -50,17 +57,26 @@ def scan_broadened_width_deg(broadside_deg: float, scan_angle_deg: float) -> flo
 
 
 def broadside_width_from_scanned_deg(scanned_deg: float, scan_angle_deg: float) -> float:
-    """Inverse of :func:`scan_broadened_width_deg`, to first order.
+    """Exact inverse of :func:`scan_broadened_width_deg`.
 
-    Takes the scanned beam's edges at scan +/- width/2, measures their extent in
-    direction-cosine space and maps it back to a broadside width. At zero scan
-    it returns its input exactly.
+    With a = arcsin(u0 + h) and b = arcsin(u0 - h), the scanned width is
+    W = a - b and sin a + sin b = 2 u0, so sin((a + b)/2) = u0 / cos(W/2) and
+    h = cos((a + b)/2) sin(W/2). When the upper edge is clipped at endfire,
+    W = pi/2 - b instead and h = u0 - cos(W). The two branches meet at the
+    clipping boundary. The broadside width is 2 arcsin(h); at zero scan this
+    returns its input.
     """
+    if scanned_deg >= 180.0:
+        return scanned_deg
     scan = min(abs(scan_angle_deg), 90.0)
-    upper = math.radians(min(90.0, scan + scanned_deg / 2.0))
-    lower = math.radians(max(-90.0, scan - scanned_deg / 2.0))
-    half_du = (math.sin(upper) - math.sin(lower)) / 2.0
-    return math.degrees(2.0 * math.asin(min(1.0, half_du)))
+    u0 = math.sin(math.radians(scan))
+    width = math.radians(scanned_deg)
+    ratio = u0 / math.cos(width / 2.0)
+    if ratio <= 1.0 and math.asin(ratio) + width / 2.0 <= math.pi / 2.0:
+        half_du = math.sqrt(max(0.0, 1.0 - ratio * ratio)) * math.sin(width / 2.0)
+    else:
+        half_du = u0 - math.cos(width)
+    return math.degrees(2.0 * math.asin(min(1.0, max(0.0, half_du))))
 
 
 def _usable(metrics: Mapping[str, Any], key: str) -> float | None:

@@ -213,3 +213,24 @@ class TestMisspelledSweepParametersAreReported:
     def test_unknown_path_raises(self, baseline_arch, baseline_scenario):
         with pytest.raises(AttributeError):
             oat_sensitivity(baseline_arch, baseline_scenario, {"arry.nx": [4, 16]})
+
+
+class TestRadarScenarioSweepsSurviveTheRebuild:
+    def test_scenario_sweep_without_a_canceller_returns_rows(self, baseline_arch):
+        """The rebuild marks every field as user-set. A validator that read
+        model_fields_set then saw mti_improvement_limit_db as explicitly given
+        without a canceller and rejected every sweep point, leaving an empty
+        frame (and a KeyError in pasys sensitivity)."""
+        from phased_array_systems.scenarios import RadarDetectionScenario
+
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9, bandwidth_hz=1e6, range_m=50e3, target_rcs_dbsm=0.0
+        )
+        df = oat_sensitivity(
+            baseline_arch,
+            scenario,
+            {"scenario.range_m": [40e3, 60e3]},
+            metric_keys=["snr_single_pulse_db"],
+            n_steps=3,
+        )
+        assert sorted(df["value"]) == [40e3, 50e3, 60e3]

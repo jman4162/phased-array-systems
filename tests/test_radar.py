@@ -1542,3 +1542,77 @@ class TestMtiSettingsWithoutACancellerAreRejected:
                     mti_improvement_limit_db=None,
                 )
             )
+
+
+class TestNullIsDecidedByDopplerDistance:
+    """A fixed |H|^2 / G tolerance is not N-aware: |H|^2 grows like
+    omega^(2(N-1)), so 1e-12 covered 4% of the blind-speed interval for an
+    eight-pulse canceller and flagged ordinary slow targets as nulled."""
+
+    @staticmethod
+    def _case(n_pulse, velocity_ms):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=1.3e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=400.0,
+            mti_n_pulse=n_pulse,
+            clutter_type="ground",
+            target_radial_velocity_ms=velocity_ms,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_slow_target_under_a_long_canceller_is_attenuated_not_nulled(self):
+        metrics = self._case(8, 1.5)
+        assert metrics["mti_target_nulled"] is False
+        assert metrics["mti_target_snr_loss_db"] > 120.0
+        assert metrics["mti_improvement_db"] > MTI_IMPROVEMENT_FLOOR_DB
+
+    @pytest.mark.parametrize("n_pulse", [2, 4, 8])
+    def test_exact_blind_speed_is_nulled_for_any_length(self, n_pulse):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        v_blind = blind_speed_ms(400.0, C_LIGHT / 1.3e9)
+        assert self._case(n_pulse, 2.0 * v_blind)["mti_target_nulled"] is True
+
+    def test_target_gain_keeps_its_accuracy_near_the_null(self):
+        """The direct weighted sum has an absolute error near 1e-28 for N = 8;
+        the binomial closed form (2 sin(omega/2))^(2(N-1)) does not."""
+        from phased_array_systems.models.radar.mti import mti_target_gain
+
+        assert mti_target_gain(8, 1e-3) == pytest.approx(
+            (2 * math.sin(5e-4)) ** 14, rel=1e-12, abs=0
+        )
+
+
+class TestNulledTargetReportsNoClutterMargin:
+    def test_scr_is_floored_with_the_scnr(self):
+        """SCNR and Pd were capped, but scr_db stayed scr_in - 60, which passed
+        an SCR requirement for a target the model calls cancelled."""
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=1.3e9,
+            bandwidth_hz=1e6,
+            range_m=2e3,
+            target_rcs_dbsm=30.0,
+            n_pulses=10,
+            prf_hz=1000.0,
+            mti_n_pulse=2,
+            clutter_type="sea",
+            sea_state=0,
+            target_radial_velocity_ms=blind_speed_ms(1000.0, C_LIGHT / 1.3e9),
+        )
+        metrics = evaluate_case(arch, scenario)
+        assert metrics["mti_target_nulled"] is True
+        assert metrics["scr_db"] <= MTI_IMPROVEMENT_FLOOR_DB

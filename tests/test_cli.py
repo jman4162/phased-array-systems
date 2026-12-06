@@ -412,6 +412,25 @@ class TestCLIEndToEnd:
         ret = cmd_pareto(args_pareto)
         assert ret == 0
 
+    def test_cmd_sensitivity_output_keeps_the_default_metrics(self, tmp_path):
+        """--metric defaults to g_peak_db, so passing only the requested metric
+        cut every saved sweep down to one column."""
+        import pandas as pd
+
+        from phased_array_systems.cli import cmd_sensitivity
+
+        out = tmp_path / "sweep.csv"
+        args = argparse.Namespace(
+            config=CONFIGS_DIR / "comms_doe.yaml",
+            output=out,
+            steps=3,
+            plot=False,
+            metric="g_peak_db",
+        )
+        assert cmd_sensitivity(args) == 0
+        columns = set(pd.read_csv(out).columns)
+        assert {"g_peak_db", "eirp_dbw", "link_margin_db", "cost_usd"} <= columns
+
     def test_cmd_sensitivity_reports_the_requested_radar_metric(self, capsys):
         """The sweep used oat_sensitivity's comms defaults, so --metric
         snr_margin_db on a radar config printed a header and no rows."""

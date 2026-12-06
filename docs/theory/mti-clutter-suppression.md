@@ -94,9 +94,12 @@ There is a floor as well, and it is numerical rather than physical. The response
 at the target Doppler is *exactly* zero at zero Doppler and at every blind speed,
 so the improvement factor is zero and its logarithm is $-\infty$. That is the correct
 limit and an unusable metric, since it serializes as `-Infinity` and reaches the
-track-accuracy chain as a zero linear SNR. The applied figure is floored at
-`MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and `mti_target_nulled` marks the cases that
-reach it.
+track-accuracy chain as a zero linear SNR. A target in the null, with its
+normalized Doppler within `NULL_DOPPLER_TOLERANCE_RAD` (1e-9 rad) of a multiple
+of $2\pi$, is reported at `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB), its SCR and SCNR
+are capped there, and `mti_target_nulled` is set. A target near the null but
+outside it is attenuated as computed, on both the clutter and the thermal path,
+and is never credited more than the Doppler-averaged figure.
 
 `mti_n_pulse` is bounded at `MAX_VALIDATED_N_PULSE` (8). The residue evaluation
 below is validated over $N = 2 \ldots 8$; the branch between its two forms is not

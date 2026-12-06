@@ -304,3 +304,19 @@ class TestExportRoundTrip:
             export_results(df, path)
             loaded = load_results(path)
             assert len(loaded) == 0
+
+
+class TestRadarConfigRoundTrip:
+    @pytest.mark.parametrize("name", ["radar_basic.yaml", "radar_track.yaml", "radar_mti.yaml"])
+    def test_saved_radar_config_reloads(self, name, tmp_path):
+        """save_config writes every default, so a validator keyed on
+        model_fields_set rejected the reload of any radar config without a
+        canceller."""
+        from pathlib import Path
+
+        from phased_array_systems.io.config_loader import load_config, save_config
+
+        config = load_config(Path(__file__).parent.parent / "examples" / "configs" / name)
+        out = tmp_path / name
+        save_config(config, out)
+        assert load_config(out).scenario == config.scenario

@@ -13,6 +13,18 @@ from phased_array_systems.evaluate import evaluate_case
 from phased_array_systems.requirements import RequirementSet
 from phased_array_systems.types import Scenario
 
+# Metrics oat_sensitivity tracks when none are named.
+DEFAULT_METRIC_KEYS: tuple[str, ...] = (
+    "g_peak_db",
+    "sll_db",
+    "beamwidth_az_deg",
+    "eirp_dbw",
+    "link_margin_db",
+    "snr_rx_db",
+    "cost_usd",
+    "prime_power_w",
+)
+
 
 def _set_nested_attr(obj: Any, dotted_key: str, value: Any) -> Any:
     """Set a nested attribute using dot notation (e.g., 'array.nx').
@@ -71,16 +83,7 @@ def oat_sensitivity(
         Also includes a 'baseline' row for each parameter showing the center value.
     """
     if metric_keys is None:
-        metric_keys = [
-            "g_peak_db",
-            "sll_db",
-            "beamwidth_az_deg",
-            "eirp_dbw",
-            "link_margin_db",
-            "snr_rx_db",
-            "cost_usd",
-            "prime_power_w",
-        ]
+        metric_keys = list(DEFAULT_METRIC_KEYS)
 
     # Evaluate baseline
     baseline_metrics = evaluate_case(arch, scenario, requirements)

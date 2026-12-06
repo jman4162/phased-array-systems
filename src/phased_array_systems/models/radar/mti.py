@@ -167,7 +167,7 @@ MAX_VALIDATED_N_PULSE = 8
 
 # Improvement factor reported for a target in the canceller's null, in dB.
 # mti_target_gain is zero at zero Doppler and at every blind speed (to within
-# NULL_GAIN_TOLERANCE), so the improvement factor is zero there and its log is
+# NULL_DOPPLER_TOLERANCE_RAD), so the improvement factor is zero there and its log is
 # -inf. That is the correct limit and an unusable metric: it serializes as
 # -Infinity, which is not valid strict JSON, and it makes range_sigma_m raise on
 # a zero linear SNR once track accuracy is enabled. Only a true null is reported
@@ -175,14 +175,27 @@ MAX_VALIDATED_N_PULSE = 8
 # deep, is reported as computed.
 MTI_IMPROVEMENT_FLOOR_DB = -60.0
 
-# Relative target gain |H|^2 / G at or below which a target counts as sitting
-# in the canceller's null: RadarModel treats it as removed, and with perfectly
-# stationary clutter its improvement factor is 0 rather than inf. A blind speed is
-# omega = 2 pi k, and sin(2 pi k) is ~1e-16 rather than 0 in floating point,
-# so the computed gain there is ~1e-31, not 0; testing `gain > 0` called that a
-# passband target. Far below any gain a real Doppler offset produces at the
-# stated velocity precision, and far above that rounding residue.
-NULL_GAIN_TOLERANCE = 1e-12
+# Distance, in normalized Doppler (rad), from the nearest multiple of 2 pi
+# within which a target counts as sitting in the canceller's null: RadarModel
+# treats it as removed, and with perfectly stationary clutter its improvement
+# factor is 0 rather than inf. Decided on the Doppler rather than on |H|^2 / G,
+# because |H|^2 grows like omega^(2(N-1)): a fixed gain threshold of 1e-12
+# covered 4% of the blind-speed interval for an eight-pulse canceller. A blind
+# speed entered as a decimal velocity lands within a few ulp of 2 pi k (about
+# 1e-15 k rad), far inside this; 1e-9 rad is 1.6e-10 of the blind-speed
+# interval, far below any stated velocity precision.
+NULL_DOPPLER_TOLERANCE_RAD = 1e-9
+
+
+def doppler_in_null(normalized_doppler_rad: float) -> bool:
+    """True when the normalized Doppler is in the canceller's null.
+
+    Within :data:`NULL_DOPPLER_TOLERANCE_RAD` of a multiple of 2 pi, which is
+    zero Doppler or a blind speed.
+    """
+    two_pi = 2.0 * math.pi
+    offset = normalized_doppler_rad - two_pi * round(normalized_doppler_rad / two_pi)
+    return abs(offset) <= NULL_DOPPLER_TOLERANCE_RAD
 
 
 def _clutter_residue(n_pulse: int, sigma_omega_rad: float) -> float:
@@ -302,10 +315,14 @@ def mti_target_gain(n_pulse: int, normalized_doppler_rad: float) -> float:
     the target along with the clutter. ``normalized_doppler_rad`` is
     2 pi f_d / PRF.
     """
-    weights = canceller_weights(n_pulse)
-    real = math.fsum(w * math.cos(normalized_doppler_rad * k) for k, w in enumerate(weights))
-    imag = math.fsum(w * math.sin(normalized_doppler_rad * k) for k, w in enumerate(weights))
-    return float(real * real + imag * imag)
+    # The binomial weights are the coefficients of (1 - z)^(N-1), so
+    # H(omega) = (1 - e^(j omega))^(N-1) and |H|^2 = (2 sin(omega/2))^(2(N-1)).
+    # The closed form keeps full relative accuracy near a null; the weighted sum
+    # it replaces has an absolute error near 1e-29 for N = 8 and returned
+    # 6.5e-30 at omega = 1e-3, where the true gain is 1e-42.
+    if n_pulse < 2:
+        raise ValueError("n_pulse must be >= 2")
+    return float((2.0 * math.sin(normalized_doppler_rad / 2.0)) ** (2 * (n_pulse - 1)))
 
 
 def mti_improvement_factor_at_doppler(
@@ -322,13 +339,12 @@ def mti_improvement_factor_at_doppler(
     """
     if sigma_omega_rad < 0:
         raise ValueError("sigma_omega_rad must be >= 0")
+    if doppler_in_null(normalized_doppler_rad):
+        return 0.0
     gain = mti_target_gain(n_pulse, normalized_doppler_rad)
     residue = _stationary_or_residue(n_pulse, sigma_omega_rad)
     if residue == 0.0:
-        # Perfect cancellation: unbounded for a passband target, zero for one in
-        # the null. The null is decided with a tolerance; see NULL_GAIN_TOLERANCE.
-        if gain <= NULL_GAIN_TOLERANCE * mti_signal_gain(n_pulse):
-            return 0.0
+        # Perfect cancellation of a target outside the null: unbounded.
         return math.inf
     return float(gain / residue)
 

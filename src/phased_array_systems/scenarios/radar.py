@@ -212,8 +212,12 @@ class RadarDetectionScenario(ScenarioBase):
                     "target_radial_velocity_ms is only used by the MTI canceller's "
                     "Doppler response; set mti_n_pulse, or it would be silently ignored"
                 )
-            # Checked against the fields the user set, since the default is not None.
-            if "mti_improvement_limit_db" in self.model_fields_set:
+            # Compared with the default rather than read from model_fields_set:
+            # save_config and the sensitivity sweep rebuild scenarios from a
+            # full model_dump, which marks every field as set, so a set-field
+            # test rejected every radar scenario without a canceller.
+            default = type(self).model_fields["mti_improvement_limit_db"].default
+            if self.mti_improvement_limit_db != default:
                 raise ValueError(
                     "mti_improvement_limit_db caps the MTI canceller's improvement; "
                     "set mti_n_pulse, or it would be silently ignored"
