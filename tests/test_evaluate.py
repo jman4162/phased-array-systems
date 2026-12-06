@@ -1,5 +1,7 @@
 """Tests for the single-case evaluator."""
 
+import math
+
 import pytest
 
 from phased_array_systems.architecture import (
@@ -15,7 +17,7 @@ from phased_array_systems.evaluate import (
     evaluate_case_with_report,
 )
 from phased_array_systems.requirements import Requirement, RequirementSet
-from phased_array_systems.scenarios import CommsLinkScenario
+from phased_array_systems.scenarios import CommsLinkScenario, RadarDetectionScenario
 
 
 class TestEvaluateCase:
@@ -779,6 +781,134 @@ class TestDACIntegration:
         assert m["tx_bf_data_rate_gbps"] == pytest.approx(m["bf_data_rate_gbps"])
 
 
+class TestScanBroadeningAppliedOnce:
+    """The antenna model reports beamwidths at the scan angle; the track block
+    must consume them, not broaden them again.
+
+    Until v0.15.0 evaluate_case multiplied both principal planes by 1/cos(phi)
+    on top of what the pattern path had already measured, so azimuth carried
+    the factor squared (4x at a 75 degree scan) and elevation carried one it
+    has no physical source for, since the scan is azimuth-only. Because the
+    analytical fallback emitted broadside widths, the size of the error also
+    depended on whether the pattern backend happened to be installed.
+    """
+
+    @staticmethod
+    def _arch():
+        return Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5, scan_limit_deg=75.0),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+
+    @staticmethod
+    def _scenario(scan_angle_deg: float):
+        return RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=10e6,
+            range_m=50e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=64,
+            prf_hz=5000.0,
+            integration_type="coherent",
+            track_revisit_s=1.0,
+            target_accel_max_ms2=40.0,
+            scan_angle_deg=scan_angle_deg,
+        )
+
+    def test_angle_sigma_is_consistent_with_the_reported_beamwidth(self):
+        """The regression test for the double count, and the reason it is
+        stated this way: sigma_angle must be exactly what angle_sigma_deg
+        returns for the beamwidth the same run reports. Any second broadening
+        applied anywhere in between breaks this identity."""
+        from phased_array_systems.models.radar.tracking import angle_sigma_deg
+
+        for scan in (0.0, 30.0, 60.0):
+            m = evaluate_case(self._arch(), self._scenario(scan))
+            for axis in ("az", "el"):
+                expected = angle_sigma_deg(m["snr_measurement_db"], m[f"beamwidth_{axis}_deg"], 1.6)
+                assert m[f"sigma_angle_{axis}_deg"] == pytest.approx(expected, rel=1e-12)
+
+    def test_azimuth_broadens_once_with_scan(self):
+        """1/cos(60) = 2.0, not 4.0. Held to 10% because the element pattern
+        interacts weakly with the steered azimuth cut."""
+        broadside = evaluate_case(self._arch(), self._scenario(0.0))
+        scanned = evaluate_case(self._arch(), self._scenario(60.0))
+        ratio = scanned["beamwidth_az_deg"] / broadside["beamwidth_az_deg"]
+        assert ratio == pytest.approx(2.0, rel=0.1)
+
+    def test_elevation_does_not_broaden_with_azimuth_scan(self):
+        """The width is measured along the steered beam's ridge, which for an
+        unimpaired array is the broadside width at any azimuth scan. Held to 2%
+        as the original regression bound."""
+        broadside = evaluate_case(self._arch(), self._scenario(0.0))
+        scanned = evaluate_case(self._arch(), self._scenario(60.0))
+        assert scanned["beamwidth_el_deg"] == pytest.approx(broadside["beamwidth_el_deg"], rel=0.02)
+
+    def test_broadside_keys_are_scan_invariant(self):
+        """What the search timeline consumes: the beam tiles the whole volume,
+        so its footprint cannot be pinned to one scan angle."""
+        broadside = evaluate_case(self._arch(), self._scenario(0.0))
+        scanned = evaluate_case(self._arch(), self._scenario(60.0))
+        for key in ("beamwidth_az_broadside_deg", "beamwidth_el_broadside_deg"):
+            assert scanned[key] == pytest.approx(broadside[key], rel=0.02)
+
+    def test_nan_beamwidth_falls_back_instead_of_raising(self):
+        """compute_beamwidth returns NaN when a pattern never crosses -3 dB.
+        NaN is truthy, so `float(value or 5.0)` passed it straight through and
+        every downstream guard is a `<= 0` comparison it also slips past; it
+        used to surface as "alpha must satisfy 0 <= alpha < 1", which names
+        nothing that went wrong. The full fallback order is pinned in
+        TestBeamwidthResolution."""
+        from phased_array_systems.models.antenna.beamwidths import resolve_beamwidths
+
+        az, el, fallback = resolve_beamwidths(
+            {"beamwidth_az_deg": float("nan"), "beamwidth_el_deg": 2.0},
+            at_scan=True,
+            scan_angle_deg=0.0,
+            analytic_broadside=(1.25, 9.0),
+        )
+        assert (az, el, fallback) == (1.25, 2.0, True)
+
+
+class TestMeasurementSnrIsNotTheDetectionSnr:
+    @staticmethod
+    def _case(cfar_type):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=10e6,
+            range_m=50e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=64,
+            prf_hz=5000.0,
+            integration_type="coherent",
+            track_revisit_s=1.0,
+            target_accel_max_ms2=40.0,
+            cfar_type=cfar_type,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_cfar_loss_moves_detection_but_not_measurement(self):
+        """A CFAR loss is a threshold penalty, not a reduction in received
+        power, so it belongs in the detection margin and nowhere near
+        sigma = dR / sqrt(2 SNR). Selecting a detector used to inflate every
+        measurement sigma and flip monopulse_snr_ok."""
+        plain = self._case("none")
+        cfar = self._case("CA")
+        assert cfar["cfar_loss_db"] > 0
+        assert cfar["snr_integrated_db"] < plain["snr_integrated_db"]
+        assert cfar["snr_measurement_db"] == pytest.approx(plain["snr_measurement_db"])
+        assert cfar["sigma_range_m"] == pytest.approx(plain["sigma_range_m"])
+        assert cfar["sigma_crossrange_az_m"] == pytest.approx(plain["sigma_crossrange_az_m"])
+
+    def test_measurement_snr_is_the_integrated_snr_before_cfar(self):
+        plain = self._case("none")
+        assert plain["snr_measurement_db"] == pytest.approx(plain["snr_integrated_db"])
+
+
 class TestRadarScanLoss:
     """Scan loss enters the radar equation once per antenna pass, not twice."""
 
@@ -808,3 +938,344 @@ class TestRadarScanLoss:
         # Gain appears on transmit and receive: SNR drops by 2x the one-way loss
         drop = boresight["snr_single_pulse_db"] - scanned["snr_single_pulse_db"]
         assert drop == pytest.approx(2 * scan_loss, abs=0.01)
+
+
+class TestBroadsideWidthsExcludeImpairments:
+    """Both broadside keys describe the array's nominal tiling footprint.
+
+    They are measured from the clean taper, so neither carries phase
+    quantization or element failures. Aliasing the elevation key to the
+    steered, impaired width would have put a clean azimuth width and an
+    impaired elevation width inside one solid angle.
+    """
+
+    @staticmethod
+    def _metrics(phase_bits=None):
+        arch = Architecture(
+            array=ArrayConfig(
+                nx=32,
+                ny=32,
+                dx_lambda=0.5,
+                dy_lambda=0.5,
+                taper_type="taylor",
+                phase_bits=phase_bits,
+            ),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=10e6,
+            range_m=50e3,
+            target_rcs_dbsm=0.0,
+            scan_angle_deg=45.0,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_quantization_does_not_move_either_broadside_width(self):
+        clean = self._metrics()
+        coarse = self._metrics(phase_bits=2)
+        for key in ("beamwidth_az_broadside_deg", "beamwidth_el_broadside_deg"):
+            assert coarse[key] == pytest.approx(clean[key], rel=1e-12), key
+
+    def test_the_two_planes_agree_on_a_square_array(self):
+        """A square array with a separable taper has the same nominal footprint
+        in both planes; if one key were impaired and the other clean, or one
+        scanned and the other not, they would not."""
+        metrics = self._metrics(phase_bits=3)
+        assert metrics["beamwidth_az_broadside_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-9
+        )
+
+
+class TestElevationWidthIsMeasuredAlongTheRidge:
+    """The scanned elevation width is measured along the steered beam's -3 dB
+    ridge, u = sin(theta_s), with v = sin(e) swept over [-1, 1] and the element
+    pattern taken as on the broadside elevation cut.
+
+    For an unimpaired array this is the broadside width at any azimuth scan,
+    which is what monopulse elevation accuracy and the clutter cell depend on.
+    Three earlier cuts measured something else. phi = 90 passes through
+    broadside and returned NaN at a 30-degree scan. The same ridge traced in
+    visible space lost its window near endfire. The great circle through the
+    beam and the y axis leaves the ridge, so a fan beam read narrow from modest
+    scans: 32x4 at 0.85x broadside at 60 degrees, 16x2 at 0.81x at 30.
+    """
+
+    @staticmethod
+    def _metrics(nx, ny, scan_deg, **array_kwargs):
+        arch = Architecture(
+            array=ArrayConfig(nx=nx, ny=ny, dx_lambda=0.5, dy_lambda=0.5, **array_kwargs),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            scan_angle_deg=scan_deg,
+        )
+        return evaluate_case(arch, scenario)
+
+    @pytest.mark.parametrize(("nx", "ny", "scan"), [(32, 4, 60.0), (16, 2, 30.0), (32, 4, 30.0)])
+    def test_fan_beam_keeps_its_broadside_elevation_width(self, nx, ny, scan):
+        metrics = self._metrics(nx, ny, scan)
+        assert metrics["beamwidth_el_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-6
+        )
+
+    def test_wide_elevation_beam_at_high_scan_is_finite(self):
+        """16x2 with an isotropic element at 70 degrees: the visible-space
+        ridge cut never reached -3 dB inside its +/-20 degree window."""
+        metrics = self._metrics(16, 2, 70.0, element_cos_exp=0.0)
+        assert math.isfinite(metrics["beamwidth_el_deg"])
+
+    def test_square_taylor_array_holds_its_broadside_width_near_endfire(self):
+        metrics = self._metrics(16, 16, 75.0, taper_type="taylor")
+        assert metrics["beamwidth_el_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-6
+        )
+
+    def test_small_array_at_grazing_scan_keeps_its_elevation_beam(self):
+        """2x2 at 89 degrees: the visible-space cut's window was +/-1 degree,
+        so it reported 1.6 degrees for a 52-degree beam."""
+        metrics = self._metrics(2, 2, 89.0)
+        assert metrics["beamwidth_el_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-6
+        )
+
+    def test_broadside_is_unchanged(self):
+        metrics = self._metrics(32, 32, 0.0, taper_type="taylor")
+        assert metrics["beamwidth_el_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-9
+        )
+
+    def test_impairments_still_reach_the_scanned_width(self):
+        """The ridge cut uses the steered, impaired weights; copying the
+        broadside width would drop element failures and quantization."""
+        from phased_array_systems.models.antenna.adapter import PhasedArrayAdapter
+
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9, bandwidth_hz=1e6, range_m=30e3, target_rcs_dbsm=0.0, scan_angle_deg=45.0
+        )
+        impaired = PhasedArrayAdapter().evaluate(
+            arch, scenario, {"failure_rate": 0.3, "meta.seed": 7}
+        )
+        assert impaired["beamwidth_el_deg"] != pytest.approx(
+            impaired["beamwidth_el_broadside_deg"], rel=1e-3
+        )
+
+
+class TestUnusableBeamwidthsFallBackVisibly:
+    """A NaN, infinite, zero or missing antenna width is replaced by the best
+    available estimate, and ``beamwidth_fallback_used`` says so.
+
+    It used to become a fixed 5-degree beam in the track block, which is a
+    plausible width for a 20x20 array and so looks like a real answer, and to
+    reach RadarModel's clutter cell unguarded, where NaN made rain clutter
+    vanish.
+    """
+
+    @staticmethod
+    def _run(monkeypatch, el_override):
+        """Evaluate with the adapter's scanned elevation width replaced."""
+        from phased_array_systems import evaluate as evaluate_module
+
+        real = evaluate_module.PhasedArrayAdapter.evaluate
+
+        def patched(self, arch, scenario, context):
+            metrics = dict(real(self, arch, scenario, context))
+            metrics["beamwidth_el_deg"] = el_override(metrics)
+            return metrics
+
+        monkeypatch.setattr(evaluate_module.PhasedArrayAdapter, "evaluate", patched)
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=8, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=10.0,
+            n_pulses=10,
+            prf_hz=2000.0,
+            clutter_type="rain",
+            rain_rate_mm_hr=10.0,
+            scan_angle_deg=30.0,
+            target_accel_max_ms2=40.0,
+            track_revisit_s=1.0,
+        )
+        return evaluate_case(arch, scenario)
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0.0, -1.0])
+    def test_track_and_clutter_use_the_broadside_elevation_width(self, monkeypatch, bad):
+        reference = self._run(monkeypatch, lambda m: m["beamwidth_el_broadside_deg"])
+        degraded = self._run(monkeypatch, lambda m: bad)
+        assert degraded["sigma_angle_el_deg"] == pytest.approx(reference["sigma_angle_el_deg"])
+        assert degraded["scr_db"] == pytest.approx(reference["scr_db"])
+        assert degraded["beamwidth_fallback_used"] is True
+        assert reference["beamwidth_fallback_used"] is False
+
+
+class TestBeamwidthResolution:
+    """The lookup the track block, the search timeline and RadarModel share."""
+
+    ANALYTIC = (6.0, 12.0)
+
+    def _resolve(self, metrics, at_scan, scan_deg=60.0):
+        from phased_array_systems.models.antenna.beamwidths import resolve_beamwidths
+
+        return resolve_beamwidths(
+            metrics, at_scan=at_scan, scan_angle_deg=scan_deg, analytic_broadside=self.ANALYTIC
+        )
+
+    def test_scanned_keys_win_for_a_scanned_consumer(self):
+        metrics = {
+            "beamwidth_az_deg": 8.0,
+            "beamwidth_el_deg": 9.0,
+            "beamwidth_az_broadside_deg": 2.0,
+            "beamwidth_el_broadside_deg": 3.0,
+        }
+        assert self._resolve(metrics, at_scan=True) == (8.0, 9.0, False)
+
+    def test_broadside_keys_win_for_the_timeline(self):
+        metrics = {
+            "beamwidth_az_deg": 8.0,
+            "beamwidth_el_deg": 9.0,
+            "beamwidth_az_broadside_deg": 2.0,
+            "beamwidth_el_broadside_deg": 3.0,
+        }
+        assert self._resolve(metrics, at_scan=False) == (2.0, 3.0, False)
+
+    def test_scanned_azimuth_is_rebuilt_from_broadside_with_one_cosine(self):
+        az, el, fallback = self._resolve(
+            {"beamwidth_az_broadside_deg": 2.0, "beamwidth_el_broadside_deg": 3.0}, at_scan=True
+        )
+        assert az == pytest.approx(4.0, rel=5e-3)  # 2 / cos(60), to first order
+        assert el == 3.0
+        assert fallback is True
+
+    def test_broadside_azimuth_is_rebuilt_from_the_scanned_width(self):
+        az, el, fallback = self._resolve(
+            {"beamwidth_az_deg": 4.0, "beamwidth_el_deg": 3.0}, at_scan=False
+        )
+        assert az == pytest.approx(2.0, rel=5e-3)  # 4 * cos(60), to first order
+        assert el == 3.0
+        assert fallback is True
+
+    def test_analytic_widths_are_the_last_resort(self):
+        az, el, fallback = self._resolve({}, at_scan=True)
+        assert az == pytest.approx(12.0, rel=0.02)  # 6 / cos(60), to first order
+        assert el == 12.0
+        assert fallback is True
+        assert self._resolve({}, at_scan=False) == (6.0, 12.0, True)
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0.0, -2.0, "wide", True])
+    def test_unusable_values_are_skipped(self, bad):
+        metrics = {
+            "beamwidth_az_deg": bad,
+            "beamwidth_el_deg": 9.0,
+            "beamwidth_az_broadside_deg": 2.0,
+        }
+        az, el, fallback = self._resolve(metrics, at_scan=True)
+        assert az == pytest.approx(4.0, rel=5e-3)
+        assert el == 9.0
+        assert fallback is True
+
+
+class TestCommsScanStopsShortOfEndfire:
+    def test_endfire_scan_is_rejected(self):
+        """Matches RadarDetectionScenario: at 90 degrees the projected
+        aperture vanishes, the analytic path gives an infinite azimuth width
+        and the elevation cut has no extent."""
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
+            CommsLinkScenario(
+                freq_hz=10e9,
+                bandwidth_hz=10e6,
+                range_m=100e3,
+                required_snr_db=10.0,
+                scan_angle_deg=90.0,
+            )
+
+
+class TestScanBroadeningStaysBoundedNearEndfire:
+    """The 1/cos(scan) law (Curry Eq. 8.9) has no bound: at 85 degrees it gives
+    a 16x16 array a 73-degree azimuth beam. The beam's sine-space extent is
+    what is scan-invariant, so the fallback and the analytical path map it back
+    to angle with arcsin, which agrees with 1/cos at moderate scan and stays
+    finite at endfire."""
+
+    def test_matches_curry_at_moderate_scan(self):
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        assert scan_broadened_width_deg(2.0, 30.0) == pytest.approx(
+            2.0 / math.cos(math.radians(30.0)), rel=1e-3
+        )
+
+    def test_bounded_near_endfire(self):
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        assert scan_broadened_width_deg(6.35, 85.0) < 25.0
+
+    @pytest.mark.parametrize("scan", [90.0, 120.0, -60.0])
+    def test_fallback_stays_finite_and_positive_at_any_scan(self, scan):
+        """model_copy and setattr skip the scenario's lt=90 bound."""
+        from phased_array_systems.models.antenna.beamwidths import resolve_beamwidths
+
+        az, el, _ = resolve_beamwidths(
+            {}, at_scan=True, scan_angle_deg=scan, analytic_broadside=(6.35, 6.35)
+        )
+        assert 0 < az <= 180.0
+        assert 0 < el <= 180.0
+
+    def test_analytical_path_is_bounded_near_endfire(self):
+        from phased_array_systems.models.antenna.adapter import PhasedArrayAdapter
+
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9, bandwidth_hz=1e6, range_m=30e3, target_rcs_dbsm=0.0, scan_angle_deg=85.0
+        )
+        metrics = PhasedArrayAdapter()._evaluate_analytical(arch, scenario, 85.0)
+        assert metrics["beamwidth_az_deg"] < 25.0
+
+
+class TestScanConversionsInvertEachOther:
+    @pytest.mark.parametrize("broadside", [2.0, 6.33, 20.0, 60.0, 120.0])
+    @pytest.mark.parametrize("scan", [0.0, 30.0, 60.0, 85.0, 89.9])
+    def test_round_trip(self, broadside, scan):
+        """The inverse placed the scanned edges symmetrically about the scan
+        angle; the forward map is asymmetric, so at 85 degrees a 6.33-degree
+        beam came back as 1.92."""
+        from phased_array_systems.models.antenna.beamwidths import (
+            broadside_width_from_scanned_deg,
+            scan_broadened_width_deg,
+        )
+
+        scanned = scan_broadened_width_deg(broadside, scan)
+        assert broadside_width_from_scanned_deg(scanned, scan) == pytest.approx(broadside, rel=1e-9)
+
+    def test_beam_wider_than_a_hemisphere_is_returned_unchanged(self):
+        """0.886/(N d) passes 180 degrees for N d < 0.28 wavelengths, where
+        sin(width/2) is no longer monotonic: 338 degrees became 22."""
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        assert scan_broadened_width_deg(338.0, 0.0) == 338.0
+        assert scan_broadened_width_deg(338.0, 45.0) == 338.0
+
+
+@pytest.mark.parametrize("name", ["scan_broadened_width_deg", "broadside_width_from_scanned_deg"])
+def test_width_conversions_propagate_nan(name):
+    """min and max return their first argument against NaN, so NaN came back
+    as 180 or 0 degrees."""
+    from phased_array_systems.models.antenna import beamwidths
+
+    assert math.isnan(getattr(beamwidths, name)(float("nan"), 30.0))

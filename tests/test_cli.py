@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 class TestCLIHelp:
     """Tests for CLI help output."""
@@ -411,6 +413,91 @@ class TestCLIEndToEnd:
         )
         ret = cmd_pareto(args_pareto)
         assert ret == 0
+
+    def test_cmd_sensitivity_reports_a_sweep_with_no_valid_points(self, tmp_path, capsys):
+        """nx over [10, 30] has no value the default subarray constraint
+        accepts. This used to raise KeyError('parameter')."""
+        import yaml
+
+        from phased_array_systems.cli import cmd_sensitivity
+
+        cfg = yaml.safe_load((CONFIGS_DIR / "comms_doe.yaml").read_text())
+        cfg["doe"]["variables"] = [{"name": "array.nx", "type": "float", "low": 10, "high": 30}]
+        cfg.pop("output_dir", None)
+        path = tmp_path / "bad_sweep.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        args = argparse.Namespace(config=path, output=None, steps=5, plot=False, metric="g_peak_db")
+        with pytest.warns(UserWarning):
+            assert cmd_sensitivity(args) == 1
+        assert "array.nx" in capsys.readouterr().err
+
+    @staticmethod
+    def _sweep_config(tmp_path, variables):
+        import yaml
+
+        cfg = yaml.safe_load((CONFIGS_DIR / "comms_doe.yaml").read_text())
+        cfg["doe"]["variables"] = variables
+        cfg.pop("output_dir", None)
+        path = tmp_path / "sweep.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        return path
+
+    def test_cmd_sensitivity_reports_a_sweep_too_thin_for_a_coefficient(self, tmp_path, capsys):
+        """nx over [10, 16] in 5 steps keeps only 16, which used to end in
+        KeyError('metric')."""
+        from phased_array_systems.cli import cmd_sensitivity
+
+        path = self._sweep_config(
+            tmp_path, [{"name": "array.nx", "type": "float", "low": 10, "high": 16}]
+        )
+        args = argparse.Namespace(config=path, output=None, steps=5, plot=False, metric="g_peak_db")
+        with pytest.warns(UserWarning):
+            assert cmd_sensitivity(args) == 1
+        assert "two or more" in capsys.readouterr().err
+
+    def test_cmd_sensitivity_reports_a_misspelled_path(self, tmp_path, capsys):
+        from phased_array_systems.cli import cmd_sensitivity
+
+        path = self._sweep_config(
+            tmp_path, [{"name": "arry.nx", "type": "float", "low": 8, "high": 16}]
+        )
+        args = argparse.Namespace(config=path, output=None, steps=3, plot=False, metric="g_peak_db")
+        assert cmd_sensitivity(args) == 1
+        assert "arry" in capsys.readouterr().err
+
+    def test_cmd_sensitivity_output_keeps_the_default_metrics(self, tmp_path):
+        """--metric defaults to g_peak_db, so passing only the requested metric
+        cut every saved sweep down to one column."""
+        import pandas as pd
+
+        from phased_array_systems.cli import cmd_sensitivity
+
+        out = tmp_path / "sweep.csv"
+        args = argparse.Namespace(
+            config=CONFIGS_DIR / "comms_doe.yaml",
+            output=out,
+            steps=3,
+            plot=False,
+            metric="g_peak_db",
+        )
+        assert cmd_sensitivity(args) == 0
+        columns = set(pd.read_csv(out).columns)
+        assert {"g_peak_db", "eirp_dbw", "link_margin_db", "cost_usd"} <= columns
+
+    def test_cmd_sensitivity_reports_the_requested_radar_metric(self, capsys):
+        """The sweep used oat_sensitivity's comms defaults, so --metric
+        snr_margin_db on a radar config printed a header and no rows."""
+        from phased_array_systems.cli import cmd_sensitivity
+
+        args = argparse.Namespace(
+            config=CONFIGS_DIR / "radar_mti.yaml",
+            output=None,
+            steps=3,
+            plot=False,
+            metric="snr_margin_db",
+        )
+        assert cmd_sensitivity(args) == 0
+        assert "S=" in capsys.readouterr().out
 
     def test_cmd_sensitivity(self, tmp_path, capsys):
         """Test cmd_sensitivity runs OAT analysis."""

@@ -85,8 +85,10 @@ class RadarModel:
             arch: Architecture configuration
             scenario: Radar detection scenario
             context: Additional context (may include antenna metrics):
-                - g_peak_db: Antenna gain (uses this if provided)
-                - scan_loss_db: Scan loss (uses this if provided)
+                - g_peak_db: Antenna gain at the scan angle, scan loss already
+                  removed (uses this if provided)
+                - scan_loss_db: Scan loss, applied only when g_peak_db is
+                  absent and the boresight directivity is used instead
                 - beamwidth_az_deg: Azimuth beamwidth (for clutter cell)
                 - beamwidth_el_deg: Elevation beamwidth (for clutter cell)
 
@@ -132,9 +134,23 @@ class RadarModel:
             if "scan_loss_db" in context:
                 g_ant_db -= context["scan_loss_db"]
 
-        # Get beamwidths from context or approximate
-        beamwidth_az_deg = context.get("beamwidth_az_deg", 5.0)
-        beamwidth_el_deg = context.get("beamwidth_el_deg", 5.0)
+        # The widths at the scan angle, through the same guarded lookup the
+        # track block uses. Read raw, a NaN elevation width passed through the
+        # clutter cell volume, the max() floors downstream swallowed it, and
+        # rain clutter vanished from the SCR.
+        from phased_array_systems.models.antenna.beamwidths import (
+            analytic_broadside_beamwidths,
+            resolve_beamwidths,
+        )
+
+        beamwidth_az_deg, beamwidth_el_deg, beamwidth_fallback_used = resolve_beamwidths(
+            context,
+            at_scan=True,
+            scan_angle_deg=scenario.scan_angle_deg,
+            analytic_broadside=analytic_broadside_beamwidths(
+                arch.array.nx, arch.array.ny, arch.array.dx_lambda, arch.array.dy_lambda
+            ),
+        )
 
         # Transmit power (peak)
         n_elements = arch.array.n_elements
@@ -262,26 +278,145 @@ class RadarModel:
         # filter's gain on the target and its rejection of clutter, and it is
         # the SCR that the detection budget consumes.
         mti_improvement_db = 0.0
+        mti_thermal_loss_db = 0.0
+        mti_metrics: MetricsDict = {}
+        # Set when a canceller runs: the SCNR and SCR the canceller can take the
+        # target down to (see where they are applied, after the SCNR).
+        mti_scnr_floor_db: float | None = None
+        mti_scr_floor_db = 0.0
         if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
             from phased_array_systems.models.radar.mti import (
+                MTI_IMPROVEMENT_FLOOR_DB,
+                blind_speed_ms,
                 clutter_spectral_std_hz,
+                doppler_in_null,
+                doppler_shift_hz,
                 mti_improvement_factor,
+                mti_improvement_factor_at_doppler,
+                mti_signal_gain,
+                mti_target_gain,
                 normalized_clutter_spread_rad,
+                unambiguous_range_m,
             )
 
+            # RadarDetectionScenario's validator rejects this at load, but
+            # model_copy and setattr skip validators, so check rather than assert.
             if scenario.prf_hz is None:
-                raise ValueError("mti_n_pulse requires prf_hz to be set")
+                raise ValueError("mti_n_pulse requires prf_hz")
             sigma_omega = normalized_clutter_spread_rad(
                 clutter_spectral_std_hz(scenario.clutter_velocity_std_ms, scenario.wavelength_m),
                 scenario.prf_hz,
             )
-            mti_improvement_db = 10.0 * math.log10(
-                mti_improvement_factor(scenario.mti_n_pulse, sigma_omega)
-            )
-            scr_db += mti_improvement_db
 
-        # Compute SCNR (signal-to-clutter-plus-noise ratio)
-        scnr_db = compute_scnr(snr_single_db, scr_db)
+            v_blind = blind_speed_ms(scenario.prf_hz, scenario.wavelength_m)
+            mti_metrics["mti_blind_speed_ms"] = v_blind
+            mti_metrics["mti_unambiguous_range_m"] = unambiguous_range_m(scenario.prf_hz)
+
+            averaged = mti_improvement_factor(scenario.mti_n_pulse, sigma_omega)
+            if scenario.target_radial_velocity_ms is None:
+                # Target velocity unknown: credit the Doppler-averaged gain.
+                improvement = averaged
+            else:
+                # Target velocity known: credit what the filter does to *this*
+                # target. The averaged figure is not merely optimistic at a
+                # blind speed, it is qualitatively wrong: the canceller nulls
+                # the target along with the clutter, and the averaged model
+                # still reports a detection.
+                #
+                # Penalty only, on both paths. At a favourable Doppler the
+                # canceller combines pulses coherently and |H|^2 exceeds the
+                # noise gain G (by 2x for N = 2, 8/3x for N = 3). The
+                # integration budget below already treats the canceller outputs
+                # as independent samples, so crediting that coherent gain as
+                # well would count it twice. A known velocity can therefore
+                # lower the credited figure below the Doppler average, never
+                # raise it above.
+                f_d = doppler_shift_hz(scenario.target_radial_velocity_ms, scenario.wavelength_m)
+                omega_d = 2.0 * math.pi * f_d / scenario.prf_hz
+                mti_metrics["target_doppler_hz"] = f_d
+                improvement = min(
+                    averaged,
+                    mti_improvement_factor_at_doppler(scenario.mti_n_pulse, sigma_omega, omega_d),
+                )
+
+                # The same response on the thermal path. The canceller passes
+                # noise with power gain G and the target with |H(omega_d)|^2, so
+                # the target's SNR changes by |H|^2 / G. Crediting the response
+                # to the SCR alone left a target near a blind speed detected
+                # whenever the clutter was weak. Zero Doppler and the blind
+                # speeds (see NULL_DOPPLER_TOLERANCE_RAD) remove the target.
+                relative_gain = mti_target_gain(scenario.mti_n_pulse, omega_d) / mti_signal_gain(
+                    scenario.mti_n_pulse
+                )
+                if doppler_in_null(omega_d) or relative_gain <= 0.0:
+                    mti_thermal_loss_db = math.inf
+                elif relative_gain < 1.0:
+                    mti_thermal_loss_db = -10.0 * math.log10(relative_gain)
+                # Reported to the floor, so it rises monotonically to the null;
+                # the detection budget below uses the full response.
+                mti_metrics["mti_target_snr_loss_db"] = min(
+                    mti_thermal_loss_db, -MTI_IMPROVEMENT_FLOOR_DB
+                )
+                # Reported only when the velocity is known; without it the
+                # answer is unknown, and False would pass a "not near blind"
+                # requirement on no evidence.
+                mti_metrics["mti_target_near_blind"] = mti_thermal_loss_db > 1.0
+
+            improvement_db = 10.0 * math.log10(improvement) if improvement > 0 else -math.inf
+
+            # The ceiling is physical: the canceller model is unbounded
+            # (infinite for perfectly stationary clutter) while real MTI is held
+            # to roughly 30-60 dB by transmitter stability, phase noise and
+            # converter dynamic range.
+            limit = scenario.mti_improvement_limit_db
+            if limit is None and improvement_db == math.inf:
+                # Perfectly stationary clutter, or a spread so narrow the residue
+                # underflows. The validator rejects both at load; this catches a
+                # scenario that skipped validation rather than writing inf to
+                # the metrics.
+                raise ValueError(
+                    "MTI improvement is unbounded (the clutter cancels perfectly) and "
+                    "mti_improvement_limit_db is None; set a ceiling"
+                )
+            if limit is not None and improvement_db > limit:
+                mti_improvement_db = float(limit)
+                mti_metrics["mti_improvement_limited"] = True
+            else:
+                mti_improvement_db = improvement_db
+                mti_metrics["mti_improvement_limited"] = False
+
+            # The floor is numerical, not physical. In the null the improvement
+            # and the target's SNR are zero (log -inf), and just outside it they
+            # are hundreds of dB down: -Infinity is not valid JSON, and a -500 dB
+            # measurement SNR underflows the tracking index and aborts the
+            # track chain. The canceller may therefore take the SCNR no lower
+            # than min(pre-canceller SCNR - 60 dB, -60 dB), and the SCR
+            # likewise. Applied to every target, so the metrics fall
+            # continuously to the floor as the velocity nears a blind speed and
+            # the null is their limit. Bounding the attenuation instead would
+            # leave a strong close-range target detectable in the null. The
+            # floor sits 60 dB under a weak target's own SCNR rather than at it,
+            # so a canceller loss on a target already below -60 dB is still
+            # shown instead of erased.
+            mti_scnr_floor_db = min(
+                compute_scnr(snr_single_db, scr_db) + MTI_IMPROVEMENT_FLOOR_DB,
+                MTI_IMPROVEMENT_FLOOR_DB,
+            )
+            mti_scr_floor_db = min(scr_db + MTI_IMPROVEMENT_FLOOR_DB, MTI_IMPROVEMENT_FLOOR_DB)
+            scr_db += mti_improvement_db
+            mti_improvement_db = max(mti_improvement_db, MTI_IMPROVEMENT_FLOOR_DB)
+
+        # Compute SCNR (signal-to-clutter-plus-noise ratio). snr_single_db stays
+        # the radar-equation figure in the metrics; the canceller's effect on
+        # the target enters here.
+        scnr_db = compute_scnr(snr_single_db - mti_thermal_loss_db, scr_db)
+        if mti_scnr_floor_db is not None:
+            # True when the floor binds: the canceller took the target 60 dB
+            # or more below its own SCNR and below -60 dB, in the null or
+            # close enough that nothing usable is left.
+            mti_metrics["mti_target_nulled"] = bool(scnr_db < mti_scnr_floor_db)
+            scnr_db = max(scnr_db, mti_scnr_floor_db)
+            scr_db = max(scr_db, mti_scr_floor_db)
 
         # CFAR loss
         cfar_loss = 0.0
@@ -299,6 +434,31 @@ class RadarModel:
         # the drop in required single-pulse SNR vs n=1.
         n_pulses = scenario.n_pulses
         swerling = scenario.swerling
+
+        # An N-pulse canceller run over the dwell returns n_pulses - N + 1
+        # outputs, so the integration budget cannot go on crediting all of them.
+        # Without this a 1-pulse dwell through a 3-pulse canceller was accepted
+        # and awarded the full three-pulse improvement (the scenario validator
+        # now rejects that outright) while a 10-pulse dwell kept a full 10-pulse
+        # integration gain it no longer has.
+        #
+        # Approximation: an MTI canceller correlates the noise between adjacent
+        # outputs, so the true post-MTI integration gain is somewhat below the
+        # independent-sample figure used here. Modelling that needs the output
+        # covariance and is out of scope; this is the standard design-time
+        # accounting and it errs on the optimistic side by well under a dB.
+        n_integrated = n_pulses
+        if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
+            if n_pulses < scenario.mti_n_pulse:
+                # Rejected at load; reachable only through model_copy or
+                # setattr, which skip validators. Clamping to one output
+                # credited a dwell with a canceller it cannot run.
+                raise ValueError(
+                    f"n_pulses ({n_pulses}) is shorter than the {scenario.mti_n_pulse}-pulse "
+                    "canceller it feeds"
+                )
+            n_integrated = n_pulses - scenario.mti_n_pulse + 1
+
         snr_required_db = _required_snr(
             pd=scenario.pd_required,
             pfa=scenario.pfa,
@@ -306,20 +466,29 @@ class RadarModel:
             n_pulses=1,
         )
         if scenario.integration_type == "coherent":
-            integration_gain_db = coherent_integration_gain(n_pulses)
+            integration_gain_db = coherent_integration_gain(n_integrated)
         else:
             snr_required_single_db = _required_snr(
                 pd=scenario.pd_required,
                 pfa=scenario.pfa,
                 swerling=swerling,
-                n_pulses=n_pulses,
+                n_pulses=n_integrated,
             )
             integration_gain_db = snr_required_db - snr_required_single_db
 
         # Integrated SCNR (use SCNR when clutter is present, SNR otherwise)
         effective_snr_single = scnr_db if scenario.clutter_type != "none" else snr_single_db
 
-        snr_integrated_db = effective_snr_single + integration_gain_db - cfar_loss
+        # The SNR available to a *measurement*, which is not the same quantity
+        # as the SNR the detection budget works in. A CFAR loss is a threshold
+        # penalty, not a reduction in received signal power, so it belongs in
+        # the detection margin and nowhere near sigma = dR / sqrt(2 SNR). This
+        # is the number models/radar/tracking.py consumes; see
+        # docs/theory/track-accuracy.md for what the integration term means
+        # for a noncoherent dwell.
+        snr_measurement_db = effective_snr_single + integration_gain_db
+
+        snr_integrated_db = snr_measurement_db - cfar_loss
 
         # SNR margin (snr_required_db is referenced to the integrated SNR)
         snr_margin_db = snr_integrated_db - snr_required_db
@@ -329,7 +498,7 @@ class RadarModel:
             effective_snr_single - cfar_loss,
             scenario.pfa,
             swerling=swerling,
-            n_pulses=n_pulses,
+            n_pulses=n_integrated,
             integration=scenario.integration_type,
         )
 
@@ -371,6 +540,7 @@ class RadarModel:
             # SNR
             "snr_single_pulse_db": snr_single_db,
             "integration_gain_db": integration_gain_db,
+            "snr_measurement_db": snr_measurement_db,
             "snr_integrated_db": snr_integrated_db,
             "snr_required_db": snr_required_db,
             "snr_margin_db": snr_margin_db,
@@ -380,8 +550,10 @@ class RadarModel:
             "pfa": scenario.pfa,
             "swerling": swerling,
             "n_pulses": n_pulses,
+            "n_pulses_effective": n_integrated,
             "integration_type": scenario.integration_type,
             "detection_range_m": detection_range_m,
+            "beamwidth_fallback_used": beamwidth_fallback_used,
         }
 
         # Emitted only when a canceller is configured, so a run without MTI
@@ -389,6 +561,7 @@ class RadarModel:
         if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
             metrics["mti_improvement_db"] = mti_improvement_db
             metrics["mti_n_pulse"] = scenario.mti_n_pulse
+            metrics.update(mti_metrics)
 
         return metrics
 

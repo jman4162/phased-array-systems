@@ -1,8 +1,13 @@
 """Tests for radar detection models."""
 
+import json
+import math
+
 import pytest
+from pydantic import ValidationError
 
 from phased_array_systems.architecture import Architecture, ArrayConfig, RFChainConfig
+from phased_array_systems.constants import C as C_LIGHT
 from phased_array_systems.evaluate import evaluate_case
 from phased_array_systems.models.radar import (
     RadarModel,
@@ -31,7 +36,18 @@ from phased_array_systems.models.radar import (
     sea_clutter_sigma0,
 )
 from phased_array_systems.models.radar.integration import binary_integration_gain, integration_loss
+from phased_array_systems.models.radar.mti import (
+    MAX_VALIDATED_N_PULSE,
+    MTI_IMPROVEMENT_FLOOR_DB,
+    mti_improvement_factor,
+)
 from phased_array_systems.scenarios import RadarDetectionScenario
+
+
+def _reject_json_constant(name):
+    """json.loads calls this for Infinity/-Infinity/NaN, which strict JSON has no
+    literal for. Raising here is what makes the round-trip test meaningful."""
+    raise AssertionError(f"metrics contain the non-JSON constant {name}")
 
 
 class TestDetectionThreshold:
@@ -906,3 +922,841 @@ class TestRadarModelWithClutter:
         )
         # c / (2 * 10e6) = 15 m
         assert scenario.range_resolution_m == pytest.approx(15.0, rel=0.01)
+
+
+class TestScenarioConfigurationIsValidatedAtLoad:
+    """Configuration errors belong at construction, not three hundred lines
+    into an evaluation.
+
+    Each of these used to be discovered by RadarModel.evaluate as a per-case
+    ValueError the batch runner recorded as bad physics, or worse, not
+    discovered at all: an MTI canceller requested without clutter simply
+    vanished, which is the silent-drop failure that put extra="forbid" on
+    ScenarioBase in the first place.
+    """
+
+    @staticmethod
+    def _kwargs(**overrides):
+        base = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 500e3,
+            "range_m": 55e3,
+            "target_rcs_dbsm": 3.0,
+            "n_pulses": 10,
+            "prf_hz": 400.0,
+            "clutter_type": "ground",
+        }
+        base.update(overrides)
+        return base
+
+    def test_valid_mti_setup_constructs(self):
+        assert RadarDetectionScenario(**self._kwargs(mti_n_pulse=3)).mti_n_pulse == 3
+
+    def test_mti_without_prf_is_rejected(self):
+        with pytest.raises(ValidationError, match="prf_hz"):
+            RadarDetectionScenario(**self._kwargs(mti_n_pulse=3, prf_hz=None))
+
+    def test_mti_without_clutter_is_rejected(self):
+        """Previously a silent no-op: no mti_* keys, no warning, and a
+        canceller the user asked for that never ran."""
+        with pytest.raises(ValidationError, match="clutter_type"):
+            RadarDetectionScenario(**self._kwargs(mti_n_pulse=3, clutter_type="none"))
+
+    def test_canceller_longer_than_the_dwell_is_rejected(self):
+        """An N-pulse canceller returns n_pulses - N + 1 outputs, so a
+        single-pulse dwell cannot support a three-pulse canceller. It used to
+        be accepted and awarded 57 dB of improvement, turning an undetectable
+        target into pd_achieved = 1.0."""
+        with pytest.raises(ValidationError, match="exceeds n_pulses"):
+            RadarDetectionScenario(**self._kwargs(n_pulses=1, mti_n_pulse=3))
+
+    def test_endfire_scan_is_rejected(self):
+        """le=90 admitted a scan angle at which the projected aperture
+        vanishes; compute_scan_loss already returned inf there, so the field
+        bound was the outlier."""
+        with pytest.raises(ValidationError):
+            RadarDetectionScenario(**self._kwargs(scan_angle_deg=90.0))
+        assert RadarDetectionScenario(**self._kwargs(scan_angle_deg=89.0)).scan_angle_deg == 89.0
+
+    def test_zero_maneuver_is_rejected(self):
+        """With no maneuver there is no tracking index: Gamma_D = 0 makes
+        process_noise_from_maneuver raise, and the alpha = beta = 0 filter it
+        implies leaves the VRR and lag terms undefined. Rejecting it at load
+        beats a ValueError from deep inside the track block."""
+        with pytest.raises(ValidationError):
+            RadarDetectionScenario(**self._kwargs(target_accel_max_ms2=0.0))
+
+
+class TestMtiPulseBudgetAndCeiling:
+    @staticmethod
+    def _arch():
+        return Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+
+    @staticmethod
+    def _scenario(**overrides):
+        base = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 500e3,
+            "range_m": 55.56e3,
+            "target_rcs_dbsm": 3.0,
+            "n_pulses": 10,
+            "prf_hz": 400.0,
+            "clutter_type": "ground",
+            "terrain_type": "rural",
+            "clutter_velocity_std_ms": 0.322,
+        }
+        base.update(overrides)
+        return RadarDetectionScenario(**base)
+
+    def test_canceller_consumes_pulses_from_the_integration_budget(self):
+        """A three-pulse canceller over a ten-pulse dwell leaves eight
+        outputs, so the integration gain cannot still credit ten."""
+        no_mti = evaluate_case(self._arch(), self._scenario())
+        with_mti = evaluate_case(self._arch(), self._scenario(mti_n_pulse=3))
+        assert no_mti["n_pulses_effective"] == 10
+        assert with_mti["n_pulses_effective"] == 8
+        assert with_mti["integration_gain_db"] < no_mti["integration_gain_db"]
+
+    def test_improvement_is_capped_at_the_stability_limit(self):
+        """A near-stationary clutter spectrum drives the canceller model past
+        150 dB, which no transmitter supports. The cap is what keeps that (and
+        the infinity at zero spread) out of the metrics dict and the exported
+        JSON."""
+        capped = evaluate_case(
+            self._arch(),
+            self._scenario(mti_n_pulse=3, clutter_velocity_std_ms=0.001),
+        )
+        assert capped["mti_improvement_db"] == pytest.approx(60.0)
+        assert capped["mti_improvement_limited"] is True
+
+    def test_stationary_clutter_does_not_leak_infinity(self):
+        metrics = evaluate_case(
+            self._arch(),
+            self._scenario(mti_n_pulse=3, clutter_velocity_std_ms=0.0),
+        )
+        assert metrics["mti_improvement_db"] == pytest.approx(60.0)
+        assert math.isfinite(metrics["scr_db"])
+        assert math.isfinite(metrics["scnr_db"])
+
+    def test_uncapped_when_the_limit_is_disabled(self):
+        metrics = evaluate_case(
+            self._arch(),
+            self._scenario(
+                mti_n_pulse=3,
+                clutter_velocity_std_ms=0.001,
+                mti_improvement_limit_db=None,
+            ),
+        )
+        assert metrics["mti_improvement_db"] > 150.0
+        assert metrics["mti_improvement_limited"] is False
+
+    def test_ordinary_case_is_below_the_ceiling(self):
+        """ARSR-3's three-pulse canceller delivers 57.3 dB, under the 60 dB
+        default, so the cap changes no shipped number."""
+        metrics = evaluate_case(self._arch(), self._scenario(mti_n_pulse=3))
+        assert metrics["mti_improvement_db"] == pytest.approx(57.3, abs=0.1)
+        assert metrics["mti_improvement_limited"] is False
+
+
+class TestBlindSpeedsReachTheMetrics:
+    @staticmethod
+    def _case(**overrides):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+        base = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 500e3,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 3.0,
+            "n_pulses": 10,
+            "prf_hz": 2000.0,
+            "clutter_type": "ground",
+            "mti_n_pulse": 2,
+        }
+        base.update(overrides)
+        return evaluate_case(arch, RadarDetectionScenario(**base))
+
+    def test_blind_speed_is_reported(self):
+        """PRF 2 kHz at L-band puts the first blind speed at 230 m/s. It was
+        computed by the module and exported by __init__, but never reached the
+        metrics dict, so no requirement could test it."""
+        metrics = self._case()
+        assert metrics["mti_blind_speed_ms"] == pytest.approx(230.6, abs=0.5)
+        assert metrics["mti_unambiguous_range_m"] == pytest.approx(74.9e3, rel=0.01)
+
+    def test_target_at_a_blind_speed_is_flagged_and_uncredited(self):
+        """The canceller nulls a 230 m/s target along with the clutter. The
+        Doppler-averaged model credited it the full improvement factor and
+        reported a detection anyway."""
+        clear = self._case(target_radial_velocity_ms=115.0)
+        blind = self._case(target_radial_velocity_ms=230.6)
+        assert blind["mti_target_near_blind"] is True
+        assert clear["mti_target_near_blind"] is False
+        assert blind["mti_improvement_db"] < clear["mti_improvement_db"] - 30.0
+        assert blind["pd_achieved"] < clear["pd_achieved"]
+
+    def test_unknown_velocity_keeps_the_averaged_gain(self):
+        """Without a stated target velocity the Doppler-averaged figure is the
+        right one, and the behaviour is unchanged. Nearness to a blind speed is
+        unknown, so it is not reported at all: a False here would pass a "not
+        near blind" requirement on no evidence."""
+        metrics = self._case()
+        assert "mti_target_near_blind" not in metrics
+        assert "target_doppler_hz" not in metrics
+
+
+class TestNulledTargetsStayFinite:
+    """A target the canceller nulls completely must leave a number behind.
+
+    ``mti_target_gain`` is *exactly* zero at zero Doppler and at every blind
+    speed, so the improvement factor is exactly zero and its log is -inf. That
+    is the correct limit and an unusable metric: it serializes as ``-Infinity``,
+    which is not valid strict JSON, and it reaches ``range_sigma_m`` as a zero
+    linear SNR once track accuracy is switched on.
+    """
+
+    @staticmethod
+    def _case(**overrides):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0, pa_efficiency=0.3, noise_figure_db=3.0),
+        )
+        base = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 500e3,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 3.0,
+            "n_pulses": 10,
+            "prf_hz": 2000.0,
+            "clutter_type": "ground",
+            "mti_n_pulse": 2,
+        }
+        base.update(overrides)
+        return evaluate_case(arch, RadarDetectionScenario(**base))
+
+    def test_zero_doppler_target_is_floored_not_infinite(self):
+        """A crossing target has zero radial velocity (an ordinary input, not
+        just the blind-speed corner), and the canceller removes it entirely."""
+        metrics = self._case(target_radial_velocity_ms=0.0)
+        assert metrics["mti_target_nulled"] is True
+        assert math.isfinite(metrics["mti_improvement_db"])
+        assert metrics["mti_improvement_db"] == pytest.approx(MTI_IMPROVEMENT_FLOOR_DB)
+        for key in ("scr_db", "scnr_db", "snr_measurement_db"):
+            assert math.isfinite(metrics[key]), f"{key} is not finite"
+
+    def test_a_nulled_target_survives_json_round_trip(self):
+        """-Infinity is what json.dump writes for -inf, and no strict reader
+        will take it back."""
+        metrics = self._case(target_radial_velocity_ms=0.0)
+        numeric = {k: v for k, v in metrics.items() if isinstance(v, float)}
+        json.loads(json.dumps(numeric), parse_constant=_reject_json_constant)
+
+    def test_track_accuracy_does_not_abort_on_a_nulled_target(self):
+        """With target_accel_max_ms2 set, an -inf SNR reached range_sigma_m and
+        raised 'snr_db must give positive linear SNR' from inside the track
+        block, naming nothing that had gone wrong."""
+        metrics = self._case(
+            target_radial_velocity_ms=0.0,
+            target_accel_max_ms2=40.0,
+            track_revisit_s=1.0,
+        )
+        assert metrics["mti_target_nulled"] is True
+        assert "meta.error" not in metrics
+
+    def test_a_detectable_target_is_not_flagged(self):
+        metrics = self._case(target_radial_velocity_ms=115.0)
+        assert metrics["mti_target_nulled"] is False
+        assert metrics["mti_improvement_db"] > MTI_IMPROVEMENT_FLOOR_DB
+
+
+class TestCancellerLengthIsBoundedToItsValidatedDomain:
+    """``SERIES_MAX_U`` is not N-aware, so above the switchover the expm1 form
+    still cancels once C(2N-2, N-1) outgrows the residue: at N = 24,
+    sigma_omega = 0.1 the residue comes back negative and the caller is told
+    their input is out of range. Real cancellers are 2 to 4 pulses.
+    """
+
+    def test_a_canceller_beyond_the_validated_domain_is_rejected(self):
+        with pytest.raises(ValidationError, match="validated"):
+            RadarDetectionScenario(
+                freq_hz=1.3e9,
+                bandwidth_hz=500e3,
+                range_m=30e3,
+                target_rcs_dbsm=3.0,
+                n_pulses=32,
+                prf_hz=2000.0,
+                clutter_type="ground",
+                mti_n_pulse=MAX_VALIDATED_N_PULSE + 1,
+            )
+
+    def test_the_bound_itself_is_accepted(self):
+        scenario = RadarDetectionScenario(
+            freq_hz=1.3e9,
+            bandwidth_hz=500e3,
+            range_m=30e3,
+            target_rcs_dbsm=3.0,
+            n_pulses=32,
+            prf_hz=2000.0,
+            clutter_type="ground",
+            mti_n_pulse=MAX_VALIDATED_N_PULSE,
+        )
+        assert scenario.mti_n_pulse == MAX_VALIDATED_N_PULSE
+
+    def test_the_guard_the_bound_protects_is_genuinely_reachable(self):
+        """Canary: if a future rewrite makes the residue stable at large N, this
+        fails and the bound can be raised or dropped."""
+        with pytest.raises(ValueError, match="out of valid range"):
+            mti_improvement_factor(24, 0.1)
+
+
+class TestCancellerResponseReachesTheThermalPath:
+    """A known target Doppler must reach the noise-limited SNR, not only the SCR.
+
+    The canceller passes noise with power gain G = sum w_k^2 and the target
+    with |H(omega_d)|^2, so a target on a blind speed is removed from the
+    thermal path as completely as from the clutter path. Crediting the
+    response to the SCR alone left such a target detected whenever the
+    clutter was weak.
+    """
+
+    F_HZ = 1.3e9
+    PRF_HZ = 2000.0
+
+    def _blind_speed(self):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        return blind_speed_ms(self.PRF_HZ, C_LIGHT / self.F_HZ)
+
+    def _run(self, velocity_ms, **overrides):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        kwargs = {
+            "freq_hz": self.F_HZ,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 20.0,
+            "n_pulses": 10,
+            "prf_hz": self.PRF_HZ,
+            "mti_n_pulse": 2,
+            "clutter_type": "sea",
+            "sea_state": 0,
+            "target_radial_velocity_ms": velocity_ms,
+        }
+        kwargs.update(overrides)
+        return evaluate_case(arch, RadarDetectionScenario(**kwargs))
+
+    def test_near_blind_speed_target_in_weak_clutter_is_not_detected(self):
+        """0.1% off the first blind speed the canceller still removes ~47 dB
+        of the target. With the response applied to the SCR alone, sea state 0
+        left a 45 dB thermal SNR untouched and reported pd_achieved = 1.0."""
+        from phased_array_systems.models.radar.mti import mti_signal_gain, mti_target_gain
+
+        metrics = self._run(0.999 * self._blind_speed())
+        omega = 2.0 * math.pi * 0.999
+        expected_loss = -10 * math.log10(mti_target_gain(2, omega) / mti_signal_gain(2))
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(expected_loss, rel=1e-6)
+        assert metrics["pd_achieved"] < 1e-2
+        assert metrics["snr_margin_db"] < 0.0
+
+    def test_exact_blind_speed_is_flagged_nulled(self):
+        metrics = self._run(self._blind_speed())
+        assert metrics["mti_target_nulled"] is True
+        assert metrics["pd_achieved"] < 1e-3
+        assert metrics["snr_margin_db"] < 0.0
+
+    def test_stationary_clutter_does_not_rescue_a_blind_speed_target(self):
+        """sin(2 pi) is 2.4e-16, not zero, so the target gain at a blind speed
+        is ~1e-31 rather than exactly 0; a bare `gain > 0` test treated that as
+        a passband target and awarded it the full ceiling."""
+        metrics = self._run(self._blind_speed(), clutter_velocity_std_ms=0.0)
+        assert metrics["mti_target_nulled"] is True
+        assert metrics["pd_achieved"] < 1e-3
+
+    def test_thermal_penalty_is_the_response_relative_to_the_noise_gain(self):
+        """Two-pulse canceller: |H|^2 = 4 sin^2(omega/2), G = 2. At omega = pi/3
+        the target sees half the noise gain, a 3.01 dB loss."""
+        metrics = self._run(self._blind_speed() / 6.0)
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(10 * math.log10(2.0), abs=1e-9)
+
+    def test_favourable_doppler_earns_no_thermal_credit(self):
+        """Penalty only: at omega = pi, |H|^2 / G = 2, but the integration
+        budget already treats the canceller outputs as independent samples,
+        so crediting +3 dB here would count that coherent gain twice."""
+        metrics = self._run(self._blind_speed() / 2.0)
+        assert metrics["mti_target_snr_loss_db"] == 0.0
+        assert metrics["mti_target_nulled"] is False
+
+    def test_unknown_velocity_takes_no_thermal_penalty(self):
+        """The Doppler average of |H|^2 is G, so the averaged model is unchanged."""
+        metrics = self._run(None)
+        assert "mti_target_snr_loss_db" not in metrics
+        assert metrics["mti_target_nulled"] is False
+
+
+class TestPerfectCancellationIsDecidedWithATolerance:
+    def test_blind_speed_with_stationary_clutter_is_nulled(self):
+        from phased_array_systems.models.radar.mti import mti_improvement_factor_at_doppler
+
+        assert mti_improvement_factor_at_doppler(2, 0.0, 2.0 * math.pi) == 0.0
+        assert mti_improvement_factor_at_doppler(3, 0.0, 4.0 * math.pi) == 0.0
+
+    def test_passband_target_with_stationary_clutter_is_unbounded(self):
+        from phased_array_systems.models.radar.mti import mti_improvement_factor_at_doppler
+
+        assert mti_improvement_factor_at_doppler(2, 0.0, math.pi) == math.inf
+
+
+class TestUnderflowedResidueIsPerfectCancellation:
+    """A positive spread so small that the residue series underflows to 0.0
+    is the sigma -> 0 limit, not an out-of-range input."""
+
+    @pytest.mark.parametrize("n_pulse,sigma", [(8, 1e-25), (4, 1e-60), (2, 1e-170)])
+    def test_returns_the_stationary_limit(self, n_pulse, sigma):
+        from phased_array_systems.models.radar.mti import mti_improvement_factor
+
+        assert mti_improvement_factor(n_pulse, sigma) == math.inf
+
+
+class TestUnboundedImprovementNeverReachesTheMetrics:
+    @staticmethod
+    def _kwargs(**overrides):
+        kwargs = {
+            "freq_hz": 10e9,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 0.0,
+            "n_pulses": 10,
+            "prf_hz": 400.0,
+            "mti_n_pulse": 2,
+            "clutter_type": "ground",
+            "clutter_velocity_std_ms": 0.0,
+            "mti_improvement_limit_db": None,
+        }
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_stationary_clutter_without_a_ceiling_is_rejected_at_load(self):
+        """The improvement is infinite and nothing would cap it, so the metrics
+        would carry inf and json.dump would write `Infinity`."""
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(**self._kwargs())
+
+    def test_underflowed_spread_without_a_ceiling_raises_by_name(self):
+        """The validator rejects this at load; model_copy skips it, so
+        RadarModel checks again rather than writing inf to the metrics."""
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        valid = RadarDetectionScenario(
+            **self._kwargs(
+                mti_n_pulse=8, clutter_velocity_std_ms=1e-27, mti_improvement_limit_db=60.0
+            )
+        )
+        unvalidated = valid.model_copy(update={"mti_improvement_limit_db": None})
+        with pytest.raises(ValueError, match="mti_improvement_limit_db"):
+            RadarModel().evaluate(arch, unvalidated, {})
+
+
+class TestTargetVelocityRequiresACanceller:
+    def test_velocity_without_mti_is_rejected(self):
+        """It is only consumed by the canceller's Doppler response; without
+        mti_n_pulse it vanished silently, the failure extra="forbid" exists
+        to prevent."""
+        with pytest.raises(ValidationError, match="target_radial_velocity_ms"):
+            RadarDetectionScenario(
+                freq_hz=10e9,
+                bandwidth_hz=1e6,
+                range_m=30e3,
+                target_rcs_dbsm=0.0,
+                target_radial_velocity_ms=230.6,
+            )
+
+
+class TestRadarModelDoesNotTrustAnUnvalidatedDwell:
+    def test_dwell_shorter_than_the_canceller_raises(self):
+        """model_copy and setattr skip the scenario validator, which is how a
+        sweep produced a one-pulse dwell credited with a three-pulse canceller;
+        RadarModel used to clamp n_pulses - N + 1 to 1 and carry on."""
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        valid = RadarDetectionScenario(
+            freq_hz=10e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=400.0,
+            mti_n_pulse=3,
+            clutter_type="ground",
+        )
+        with pytest.raises(ValueError, match="n_pulses"):
+            RadarModel().evaluate(arch, valid.model_copy(update={"n_pulses": 1}), {})
+
+
+class TestNearNullTargetsAreAttenuatedNotRemoved:
+    """Only a target in the null to floating-point precision is treated as gone.
+
+    A 60 dB attenuation is still an attenuation. Treating |H|^2 / G <= 1e-6 as
+    removal capped the SCNR at -60 dB and dropped a strong close-range target
+    from Pd 0.99 to 0 for a 0.003% change in velocity.
+    """
+
+    @staticmethod
+    def _case(velocity_fraction):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        f_hz, prf = 1.3e9, 1000.0
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        v_blind = blind_speed_ms(prf, C_LIGHT / f_hz)
+        scenario = RadarDetectionScenario(
+            freq_hz=f_hz,
+            bandwidth_hz=1e6,
+            range_m=2e3,
+            target_rcs_dbsm=20.0,
+            n_pulses=10,
+            prf_hz=prf,
+            mti_n_pulse=2,
+            clutter_type="sea",
+            sea_state=0,
+            target_radial_velocity_ms=v_blind * velocity_fraction,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_pd_is_continuous_across_the_old_floor(self):
+        above = self._case(1 + 2.3e-4)
+        below = self._case(1 + 2.0e-4)
+        assert below["mti_target_nulled"] is False
+        # The detection budget uses the full 61 dB response; the reported key
+        # is held at the 60 dB floor so it stays monotone up to the null.
+        assert below["mti_target_snr_loss_db"] == pytest.approx(60.0)
+        assert below["pd_achieved"] > 0.5
+        assert abs(below["pd_achieved"] - above["pd_achieved"]) < 0.5
+
+
+class TestKnownDopplerNeverBeatsTheAverageOnClutter:
+    """Penalty only, on both paths.
+
+    The thermal path already credits min(|H|^2, G) / G, because the canceller's
+    coherent gain at a favourable Doppler would be counted again by an
+    integration budget that treats its outputs as independent. The same |H|^2
+    sits in the known-Doppler improvement factor, so the SCR path takes the
+    same rule: a known velocity can lower the improvement but never raise it
+    above the Doppler-averaged figure.
+    """
+
+    @staticmethod
+    def _case(velocity_ms):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        kwargs = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 0.0,
+            "n_pulses": 10,
+            "prf_hz": 2000.0,
+            "mti_n_pulse": 3,
+            "clutter_type": "ground",
+            "mti_improvement_limit_db": None,
+        }
+        if velocity_ms is not None:
+            kwargs["target_radial_velocity_ms"] = velocity_ms
+        return evaluate_case(arch, RadarDetectionScenario(**kwargs))
+
+    def test_favourable_doppler_matches_the_average(self):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        v_half = blind_speed_ms(2000.0, C_LIGHT / 1.3e9) / 2.0  # omega_d = pi
+        known = self._case(v_half)
+        unknown = self._case(None)
+        assert known["mti_improvement_db"] == pytest.approx(unknown["mti_improvement_db"], abs=1e-9)
+
+
+class TestNearBlindIsDefinedByTheLoss:
+    def test_a_target_losing_several_db_is_near_blind(self):
+        """N = 2 at 0.15 of the blind-speed interval loses 3.85 dB to the
+        canceller. The old 0.1-interval threshold called it clear; its comment
+        promised "more than ~1 dB"."""
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        f_hz, prf = 1.3e9, 2000.0
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=f_hz,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=prf,
+            mti_n_pulse=2,
+            clutter_type="ground",
+            target_radial_velocity_ms=0.15 * blind_speed_ms(prf, C_LIGHT / f_hz),
+        )
+        metrics = evaluate_case(arch, scenario)
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(3.85, abs=0.01)
+        assert metrics["mti_target_near_blind"] is True
+
+
+class TestMtiSettingsWithoutACancellerAreRejected:
+    @staticmethod
+    def _kwargs(**overrides):
+        kwargs = {
+            "freq_hz": 10e9,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 0.0,
+            "n_pulses": 10,
+        }
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_an_explicit_ceiling_without_a_canceller_is_rejected(self):
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(**self._kwargs(mti_improvement_limit_db=40.0))
+
+    def test_an_underflowing_spread_without_a_ceiling_is_rejected_at_load(self):
+        """It used to load and then fail every DOE case mid-run."""
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(
+                **self._kwargs(
+                    prf_hz=400.0,
+                    mti_n_pulse=8,
+                    clutter_type="ground",
+                    clutter_velocity_std_ms=1e-30,
+                    mti_improvement_limit_db=None,
+                )
+            )
+
+
+class TestNullIsDecidedByDopplerDistance:
+    """A fixed |H|^2 / G tolerance is not N-aware: |H|^2 grows like
+    omega^(2(N-1)), so 1e-12 covered 4% of the blind-speed interval for an
+    eight-pulse canceller and flagged ordinary slow targets as nulled."""
+
+    @staticmethod
+    def _case(n_pulse, velocity_ms):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=1.3e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=400.0,
+            mti_n_pulse=n_pulse,
+            clutter_type="ground",
+            target_radial_velocity_ms=velocity_ms,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_slow_target_under_a_long_canceller_is_not_in_the_null(self):
+        """1.5 m/s is 3% of the blind-speed interval: a 130 dB attenuation for
+        N = 8, which takes a 0 dBsm target at 30 km below the floor, but the
+        target is not in the null and the canceller's response is computed,
+        not assumed."""
+        from phased_array_systems.models.radar.mti import doppler_in_null, doppler_shift_hz
+
+        omega = 2 * math.pi * doppler_shift_hz(1.5, C_LIGHT / 1.3e9) / 400.0
+        assert not doppler_in_null(omega)
+        metrics = self._case(8, 1.5)
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(60.0)
+
+    @pytest.mark.parametrize("n_pulse", [2, 4, 8])
+    def test_exact_blind_speed_is_nulled_for_any_length(self, n_pulse):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        v_blind = blind_speed_ms(400.0, C_LIGHT / 1.3e9)
+        assert self._case(n_pulse, 2.0 * v_blind)["mti_target_nulled"] is True
+
+    def test_target_gain_keeps_its_accuracy_near_the_null(self):
+        """The direct weighted sum has an absolute error near 1e-28 for N = 8;
+        the binomial closed form (2 sin(omega/2))^(2(N-1)) does not."""
+        from phased_array_systems.models.radar.mti import mti_target_gain
+
+        assert mti_target_gain(8, 1e-3) == pytest.approx(
+            (2 * math.sin(5e-4)) ** 14, rel=1e-12, abs=0
+        )
+
+
+class TestNulledTargetReportsNoClutterMargin:
+    def test_scr_is_floored_with_the_scnr(self):
+        """SCNR and Pd were capped, but scr_db stayed scr_in - 60, which passed
+        an SCR requirement for a target the model calls cancelled."""
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=1.3e9,
+            bandwidth_hz=1e6,
+            range_m=2e3,
+            target_rcs_dbsm=30.0,
+            n_pulses=10,
+            prf_hz=1000.0,
+            mti_n_pulse=2,
+            clutter_type="sea",
+            sea_state=0,
+            target_radial_velocity_ms=blind_speed_ms(1000.0, C_LIGHT / 1.3e9),
+        )
+        metrics = evaluate_case(arch, scenario)
+        assert metrics["mti_target_nulled"] is True
+        assert metrics["scr_db"] <= MTI_IMPROVEMENT_FLOOR_DB
+
+
+class TestTheNullIsTheLimitOfItsNeighbours:
+    """Near a blind speed the canceller's attenuation runs to hundreds of dB.
+    Reporting that as computed while the exact null sat at the -60 dB floor
+    made the worst case look best, and fed a -500 dB measurement SNR to the
+    track chain, which then aborted. The canceller can now take a target's
+    SCNR no lower than min(its pre-canceller SCNR, -60 dB), for every target,
+    so the metrics fall continuously to the floor and the null is their limit.
+    """
+
+    @staticmethod
+    def _case(n_pulse, velocity_ms, **extra):
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=3e9,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=1000.0,
+            mti_n_pulse=n_pulse,
+            clutter_type="ground",
+            target_radial_velocity_ms=velocity_ms,
+            **extra,
+        )
+        return evaluate_case(arch, scenario)
+
+    @pytest.mark.parametrize(("n_pulse", "velocity_ms"), [(8, 1e-3), (6, 1e-5), (5, 1e-7)])
+    def test_near_null_target_with_track_metrics_completes(self, n_pulse, velocity_ms):
+        metrics = self._case(n_pulse, velocity_ms, target_accel_max_ms2=40.0, track_revisit_s=1.0)
+        assert metrics["snr_measurement_db"] > -100.0
+        assert math.isfinite(metrics["sigma_range_m"])
+
+    def test_exact_null_is_not_better_than_a_near_miss(self):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        v_blind = blind_speed_ms(1000.0, C_LIGHT / 3e9)
+        exact = self._case(3, v_blind)
+        near = self._case(3, float(f"{v_blind:.6g}"))
+        for key in ("scnr_db", "snr_margin_db", "mti_improvement_db", "scr_db"):
+            assert exact[key] <= near[key] + 1e-9, key
+        assert exact["mti_target_snr_loss_db"] >= near["mti_target_snr_loss_db"] - 1e-9
+
+    def test_metrics_fall_monotonically_into_the_null(self):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        v_blind = blind_speed_ms(1000.0, C_LIGHT / 3e9)
+        offsets = [1e-1, 3e-2, 1e-2, 3e-3, 1e-3, 1e-4, 1e-6, 0.0]
+        runs = [self._case(3, v_blind * (1 + d)) for d in offsets]
+        for key in ("scnr_db", "snr_margin_db", "mti_improvement_db", "scr_db"):
+            values = [m[key] for m in runs]
+            assert all(b <= a + 1e-9 for a, b in zip(values, values[1:], strict=False)), key
+
+
+class TestTargetVelocityMustBeFinite:
+    @pytest.mark.parametrize("velocity", [float("inf"), float("-inf"), float("nan")])
+    def test_non_finite_velocity_is_rejected_at_load(self, velocity):
+        """YAML .inf parses to inf; it used to load and then raise
+        OverflowError from round() inside the null test."""
+        with pytest.raises(ValidationError, match="target_radial_velocity_ms"):
+            RadarDetectionScenario(
+                freq_hz=1.3e9,
+                bandwidth_hz=1e6,
+                range_m=30e3,
+                target_rcs_dbsm=0.0,
+                n_pulses=10,
+                prf_hz=400.0,
+                mti_n_pulse=3,
+                clutter_type="ground",
+                target_radial_velocity_ms=velocity,
+            )
+
+
+class TestWeakTargetKeepsTheCancellerLoss:
+    """For a target already under -60 dB SCNR, a floor of min(pre, -60 dB)
+    equalled the pre-canceller SCNR, so any canceller loss was erased and the
+    target flagged nulled: a 1.76 dB loss read the same as a 37 dB one."""
+
+    @staticmethod
+    def _case(fraction):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=3e9,
+            bandwidth_hz=1e6,
+            range_m=300e3,
+            target_rcs_dbsm=-30.0,
+            n_pulses=10,
+            prf_hz=1000.0,
+            mti_n_pulse=3,
+            clutter_type="ground",
+            target_radial_velocity_ms=fraction * blind_speed_ms(1000.0, C_LIGHT / 3e9),
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_small_loss_is_shown_and_not_called_a_null(self):
+        quarter, tenth = self._case(0.25), self._case(0.1)
+        assert quarter["mti_target_nulled"] is False
+        assert tenth["mti_target_nulled"] is False
+        assert quarter["scnr_db"] - tenth["scnr_db"] == pytest.approx(
+            tenth["mti_target_snr_loss_db"] - quarter["mti_target_snr_loss_db"], abs=0.01
+        )
+
+
+class TestImprovementCeilingMustBeFinite:
+    def test_infinite_ceiling_is_rejected_at_load(self):
+        """YAML .inf reads as 'no cap', which the validator only checked for
+        None; with stationary clutter inf reached the metrics."""
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(
+                freq_hz=3e9,
+                bandwidth_hz=1e6,
+                range_m=30e3,
+                target_rcs_dbsm=0.0,
+                n_pulses=10,
+                prf_hz=1000.0,
+                mti_n_pulse=3,
+                clutter_type="ground",
+                clutter_velocity_std_ms=0.0,
+                mti_improvement_limit_db=float("inf"),
+            )
+
+
+def test_at_doppler_validates_n_pulse_inside_the_null_too():
+    from phased_array_systems.models.radar.mti import mti_improvement_factor_at_doppler
+
+    with pytest.raises(ValueError, match="n_pulse"):
+        mti_improvement_factor_at_doppler(1, 0.1, 0.0)
