@@ -709,6 +709,7 @@ def cmd_sensitivity(args: argparse.Namespace) -> int:
     """Execute OAT sensitivity analysis."""
     from phased_array_systems.io import load_config
     from phased_array_systems.trades.sensitivity import (
+        DEFAULT_METRIC_KEYS,
         compute_sensitivity_coefficients,
         oat_sensitivity,
     )
@@ -752,14 +753,35 @@ def cmd_sensitivity(args: argparse.Namespace) -> int:
 
     print(f"Running OAT sensitivity: {len(param_ranges)} parameters, {args.steps} steps each")
 
-    sweep_df = oat_sensitivity(
-        arch,
-        scenario,
-        param_ranges,
-        requirements=requirements,
-        n_steps=args.steps,
-    )
+    # Track the defaults plus the requested metric. The defaults are comms
+    # metrics, so a radar metric such as snr_margin_db would otherwise produce
+    # no rows; passing the requested metric alone cut every saved sweep down to
+    # one column, because --metric always has a value.
+    metric_keys = list(DEFAULT_METRIC_KEYS)
+    if args.metric and args.metric not in metric_keys:
+        metric_keys.append(args.metric)
+    try:
+        sweep_df = oat_sensitivity(
+            arch,
+            scenario,
+            param_ranges,
+            metric_keys=metric_keys,
+            requirements=requirements,
+            n_steps=args.steps,
+        )
+    except (ValueError, AttributeError) as e:
+        # ValueError: no valid sweep points, or an unknown field.
+        # AttributeError: an unknown path segment such as "arry.nx".
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
     coeffs = compute_sensitivity_coefficients(sweep_df)
+    if coeffs.empty:
+        print(
+            "Error: no swept parameter kept two or more valid points, so no "
+            "sensitivity coefficient can be computed; widen the ranges or add steps",
+            file=sys.stderr,
+        )
+        return 1
 
     # Display results
     print(f"\nSensitivity Coefficients (metric: {args.metric})")

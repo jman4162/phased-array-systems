@@ -34,7 +34,10 @@ class CommsLinkScenario(ScenarioBase):
     range_m: float = Field(gt=0, description="Link range (m)")
     required_snr_db: float = Field(description="Required SNR (dB)")
     scan_angle_deg: float = Field(
-        default=0.0, ge=0, le=90, description="Scan angle from boresight (deg)"
+        default=0.0,
+        ge=0,
+        lt=90,
+        description="Scan angle from boresight (deg); < 90, an endfire beam has no aperture",
     )
     rx_antenna_gain_db: float | None = Field(
         default=None, description="RX antenna gain (dB), None for isotropic"
