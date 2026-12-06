@@ -1127,7 +1127,7 @@ class TestBeamwidthResolution:
         az, el, fallback = self._resolve(
             {"beamwidth_az_broadside_deg": 2.0, "beamwidth_el_broadside_deg": 3.0}, at_scan=True
         )
-        assert az == pytest.approx(4.0)  # 2 / cos(60)
+        assert az == pytest.approx(4.0, rel=5e-3)  # 2 / cos(60), to first order
         assert el == 3.0
         assert fallback is True
 
@@ -1135,13 +1135,13 @@ class TestBeamwidthResolution:
         az, el, fallback = self._resolve(
             {"beamwidth_az_deg": 4.0, "beamwidth_el_deg": 3.0}, at_scan=False
         )
-        assert az == pytest.approx(2.0)
+        assert az == pytest.approx(2.0, rel=1e-3)  # 4 * cos(60), to first order
         assert el == 3.0
         assert fallback is True
 
     def test_analytic_widths_are_the_last_resort(self):
         az, el, fallback = self._resolve({}, at_scan=True)
-        assert az == pytest.approx(12.0)  # 6 / cos(60)
+        assert az == pytest.approx(12.0, rel=0.02)  # 6 / cos(60), to first order
         assert el == 12.0
         assert fallback is True
         assert self._resolve({}, at_scan=False) == (6.0, 12.0, True)
@@ -1154,7 +1154,7 @@ class TestBeamwidthResolution:
             "beamwidth_az_broadside_deg": 2.0,
         }
         az, el, fallback = self._resolve(metrics, at_scan=True)
-        assert az == pytest.approx(4.0)
+        assert az == pytest.approx(4.0, rel=5e-3)
         assert el == 9.0
         assert fallback is True
 
@@ -1174,3 +1174,47 @@ class TestCommsScanStopsShortOfEndfire:
                 required_snr_db=10.0,
                 scan_angle_deg=90.0,
             )
+
+
+class TestScanBroadeningStaysBoundedNearEndfire:
+    """The 1/cos(scan) law (Curry Eq. 8.9) has no bound: at 85 degrees it gives
+    a 16x16 array a 73-degree azimuth beam. The beam's sine-space extent is
+    what is scan-invariant, so the fallback and the analytical path map it back
+    to angle with arcsin, which agrees with 1/cos at moderate scan and stays
+    finite at endfire."""
+
+    def test_matches_curry_at_moderate_scan(self):
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        assert scan_broadened_width_deg(2.0, 30.0) == pytest.approx(
+            2.0 / math.cos(math.radians(30.0)), rel=1e-3
+        )
+
+    def test_bounded_near_endfire(self):
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        assert scan_broadened_width_deg(6.35, 85.0) < 25.0
+
+    @pytest.mark.parametrize("scan", [90.0, 120.0, -60.0])
+    def test_fallback_stays_finite_and_positive_at_any_scan(self, scan):
+        """model_copy and setattr skip the scenario's lt=90 bound."""
+        from phased_array_systems.models.antenna.beamwidths import resolve_beamwidths
+
+        az, el, _ = resolve_beamwidths(
+            {}, at_scan=True, scan_angle_deg=scan, analytic_broadside=(6.35, 6.35)
+        )
+        assert 0 < az <= 180.0
+        assert 0 < el <= 180.0
+
+    def test_analytical_path_is_bounded_near_endfire(self):
+        from phased_array_systems.models.antenna.adapter import PhasedArrayAdapter
+
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=1.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9, bandwidth_hz=1e6, range_m=30e3, target_rcs_dbsm=0.0, scan_angle_deg=85.0
+        )
+        metrics = PhasedArrayAdapter()._evaluate_analytical(arch, scenario, 85.0)
+        assert metrics["beamwidth_az_deg"] < 25.0

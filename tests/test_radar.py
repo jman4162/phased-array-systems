@@ -1102,9 +1102,11 @@ class TestBlindSpeedsReachTheMetrics:
 
     def test_unknown_velocity_keeps_the_averaged_gain(self):
         """Without a stated target velocity the Doppler-averaged figure is the
-        right one, and the behaviour is unchanged."""
+        right one, and the behaviour is unchanged. Nearness to a blind speed is
+        unknown, so it is not reported at all: a False here would pass a "not
+        near blind" requirement on no evidence."""
         metrics = self._case()
-        assert metrics["mti_target_near_blind"] is False
+        assert "mti_target_near_blind" not in metrics
         assert "target_doppler_hz" not in metrics
 
 
@@ -1347,15 +1349,20 @@ class TestUnboundedImprovementNeverReachesTheMetrics:
             RadarDetectionScenario(**self._kwargs())
 
     def test_underflowed_spread_without_a_ceiling_raises_by_name(self):
+        """The validator rejects this at load; model_copy skips it, so
+        RadarModel checks again rather than writing inf to the metrics."""
         arch = Architecture(
             array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
             rf=RFChainConfig(tx_power_w_per_elem=10.0),
         )
-        scenario = RadarDetectionScenario(
-            **self._kwargs(mti_n_pulse=8, clutter_velocity_std_ms=1e-27)
+        valid = RadarDetectionScenario(
+            **self._kwargs(
+                mti_n_pulse=8, clutter_velocity_std_ms=1e-27, mti_improvement_limit_db=60.0
+            )
         )
+        unvalidated = valid.model_copy(update={"mti_improvement_limit_db": None})
         with pytest.raises(ValueError, match="mti_improvement_limit_db"):
-            RadarModel().evaluate(arch, scenario, {})
+            RadarModel().evaluate(arch, unvalidated, {})
 
 
 class TestTargetVelocityRequiresACanceller:
@@ -1394,3 +1401,144 @@ class TestRadarModelDoesNotTrustAnUnvalidatedDwell:
         )
         with pytest.raises(ValueError, match="n_pulses"):
             RadarModel().evaluate(arch, valid.model_copy(update={"n_pulses": 1}), {})
+
+
+class TestNearNullTargetsAreAttenuatedNotRemoved:
+    """Only a target in the null to floating-point precision is treated as gone.
+
+    A 60 dB attenuation is still an attenuation. Treating |H|^2 / G <= 1e-6 as
+    removal capped the SCNR at -60 dB and dropped a strong close-range target
+    from Pd 0.99 to 0 for a 0.003% change in velocity.
+    """
+
+    @staticmethod
+    def _case(velocity_fraction):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        f_hz, prf = 1.3e9, 1000.0
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        v_blind = blind_speed_ms(prf, C_LIGHT / f_hz)
+        scenario = RadarDetectionScenario(
+            freq_hz=f_hz,
+            bandwidth_hz=1e6,
+            range_m=2e3,
+            target_rcs_dbsm=20.0,
+            n_pulses=10,
+            prf_hz=prf,
+            mti_n_pulse=2,
+            clutter_type="sea",
+            sea_state=0,
+            target_radial_velocity_ms=v_blind * velocity_fraction,
+        )
+        return evaluate_case(arch, scenario)
+
+    def test_pd_is_continuous_across_the_old_floor(self):
+        above = self._case(1 + 2.3e-4)
+        below = self._case(1 + 2.0e-4)
+        assert below["mti_target_nulled"] is False
+        assert below["mti_target_snr_loss_db"] > 60.0
+        assert below["pd_achieved"] > 0.5
+        assert abs(below["pd_achieved"] - above["pd_achieved"]) < 0.5
+
+
+class TestKnownDopplerNeverBeatsTheAverageOnClutter:
+    """Penalty only, on both paths.
+
+    The thermal path already credits min(|H|^2, G) / G, because the canceller's
+    coherent gain at a favourable Doppler would be counted again by an
+    integration budget that treats its outputs as independent. The same |H|^2
+    sits in the known-Doppler improvement factor, so the SCR path takes the
+    same rule: a known velocity can lower the improvement but never raise it
+    above the Doppler-averaged figure.
+    """
+
+    @staticmethod
+    def _case(velocity_ms):
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        kwargs = {
+            "freq_hz": 1.3e9,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 0.0,
+            "n_pulses": 10,
+            "prf_hz": 2000.0,
+            "mti_n_pulse": 3,
+            "clutter_type": "ground",
+            "mti_improvement_limit_db": None,
+        }
+        if velocity_ms is not None:
+            kwargs["target_radial_velocity_ms"] = velocity_ms
+        return evaluate_case(arch, RadarDetectionScenario(**kwargs))
+
+    def test_favourable_doppler_matches_the_average(self):
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        v_half = blind_speed_ms(2000.0, C_LIGHT / 1.3e9) / 2.0  # omega_d = pi
+        known = self._case(v_half)
+        unknown = self._case(None)
+        assert known["mti_improvement_db"] == pytest.approx(unknown["mti_improvement_db"], abs=1e-9)
+
+
+class TestNearBlindIsDefinedByTheLoss:
+    def test_a_target_losing_several_db_is_near_blind(self):
+        """N = 2 at 0.15 of the blind-speed interval loses 3.85 dB to the
+        canceller. The old 0.1-interval threshold called it clear; its comment
+        promised "more than ~1 dB"."""
+        from phased_array_systems.models.radar.mti import blind_speed_ms
+
+        f_hz, prf = 1.3e9, 2000.0
+        arch = Architecture(
+            array=ArrayConfig(nx=32, ny=32, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=f_hz,
+            bandwidth_hz=1e6,
+            range_m=30e3,
+            target_rcs_dbsm=0.0,
+            n_pulses=10,
+            prf_hz=prf,
+            mti_n_pulse=2,
+            clutter_type="ground",
+            target_radial_velocity_ms=0.15 * blind_speed_ms(prf, C_LIGHT / f_hz),
+        )
+        metrics = evaluate_case(arch, scenario)
+        assert metrics["mti_target_snr_loss_db"] == pytest.approx(3.85, abs=0.01)
+        assert metrics["mti_target_near_blind"] is True
+
+
+class TestMtiSettingsWithoutACancellerAreRejected:
+    @staticmethod
+    def _kwargs(**overrides):
+        kwargs = {
+            "freq_hz": 10e9,
+            "bandwidth_hz": 1e6,
+            "range_m": 30e3,
+            "target_rcs_dbsm": 0.0,
+            "n_pulses": 10,
+        }
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_an_explicit_ceiling_without_a_canceller_is_rejected(self):
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(**self._kwargs(mti_improvement_limit_db=40.0))
+
+    def test_an_underflowing_spread_without_a_ceiling_is_rejected_at_load(self):
+        """It used to load and then fail every DOE case mid-run."""
+        with pytest.raises(ValidationError, match="mti_improvement_limit_db"):
+            RadarDetectionScenario(
+                **self._kwargs(
+                    prf_hz=400.0,
+                    mti_n_pulse=8,
+                    clutter_type="ground",
+                    clutter_velocity_std_ms=1e-30,
+                    mti_improvement_limit_db=None,
+                )
+            )

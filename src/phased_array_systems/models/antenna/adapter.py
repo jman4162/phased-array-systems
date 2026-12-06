@@ -108,7 +108,11 @@ class PhasedArrayAdapter:
 
     The two paths are not interchangeable to better than about 25% on a tapered
     array: the analytical branch uses the uniform-illumination 0.886/(N d) form
-    and does not model taper broadening, which the pattern path measures.
+    and does not model taper broadening, which the pattern path measures. Near
+    endfire they diverge further, because only the pattern path includes the
+    element pattern, which narrows the steered beam as it approaches endfire
+    (16x16 uniform at 75 degrees: 15.0 degrees from the pattern, 24.4 from the
+    analytical branch).
 
     Cost: the pattern path evaluates four 721-point cuts per case -- azimuth and
     elevation on the steered, impaired weights, and the same two on the clean
@@ -427,13 +431,15 @@ class PhasedArrayAdapter:
         beamwidth_el_broadside_deg = np.degrees(0.886 / (ny * arch.array.dy_lambda))
 
         # Reported at the scan angle, as the pattern path reports them. The
-        # scan is in azimuth only, so only the azimuth width broadens
-        # (Curry Eq. 8.9); the elevation width is unchanged. Mirrors
-        # compute_scan_loss at endfire, where the projected aperture vanishes.
-        if scan_angle_deg >= 90.0:
-            beamwidth_az_deg = float("inf")
-        else:
-            beamwidth_az_deg = beamwidth_az_broadside_deg / np.cos(np.radians(scan_angle_deg))
+        # scan is in azimuth only, so only the azimuth width broadens; the
+        # elevation width is unchanged. The broadening is computed in
+        # direction-cosine space, which matches Curry Eq. (8.9)'s 1/cos(scan) to
+        # first order and stays bounded near endfire where 1/cos diverges.
+        from phased_array_systems.models.antenna.beamwidths import scan_broadened_width_deg
+
+        beamwidth_az_deg = scan_broadened_width_deg(
+            float(beamwidth_az_broadside_deg), scan_angle_deg
+        )
         beamwidth_el_deg = beamwidth_el_broadside_deg
 
         # Sidelobe level: taper design SLL, floored by the RMS error

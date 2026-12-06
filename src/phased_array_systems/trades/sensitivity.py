@@ -6,7 +6,7 @@ import copy
 from typing import Any
 
 import pandas as pd
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from phased_array_systems.architecture import Architecture
 from phased_array_systems.evaluate import evaluate_case
@@ -22,7 +22,8 @@ def _set_nested_attr(obj: Any, dotted_key: str, value: Any) -> Any:
     model's validators exist to reject (a one-pulse dwell under a three-pulse
     canceller ran to completion). The modified copy is therefore rebuilt through
     ``model_validate``; an invalid value raises ``ValidationError``, which
-    ``oat_sensitivity`` treats as an invalid combination and skips.
+    ``oat_sensitivity`` treats as an invalid combination and skips. An unknown
+    field or path raises ``ValueError`` or ``AttributeError``, which it does not.
     """
     obj = copy.deepcopy(obj)
     parts = dotted_key.split(".")
@@ -92,8 +93,10 @@ def oat_sensitivity(
         sweep_values = np.linspace(lo, hi, n_steps).tolist()
 
         for val in sweep_values:
+            # Only a value the model's validators reject is skipped here. A
+            # misspelled field or path raises out of _set_nested_attr, so a typo
+            # surfaces instead of quietly emptying the sweep.
             try:
-                # Determine if parameter is on arch or scenario
                 if param_name.startswith("scenario."):
                     actual_key = param_name[len("scenario.") :]
                     sweep_arch = arch
@@ -101,11 +104,13 @@ def oat_sensitivity(
                 else:
                     sweep_arch = _set_nested_attr(arch, param_name, val)
                     sweep_scenario = scenario
+            except ValidationError:
+                continue
 
+            try:
                 metrics = evaluate_case(sweep_arch, sweep_scenario, requirements)
             except Exception:
-                # Skip invalid parameter combinations, including values the
-                # model's validators reject
+                # Skip invalid parameter combinations
                 continue
 
             row: dict[str, Any] = {"parameter": param_name, "value": val}

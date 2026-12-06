@@ -165,16 +165,19 @@ SERIES_MAX_U = 2.0
 # the guard stays honest about the domain it covers.
 MAX_VALIDATED_N_PULSE = 8
 
-# Floor on the reported improvement factor, in dB. mti_target_gain is exactly
-# zero at zero Doppler and at every blind speed, so the improvement factor is
-# exactly zero there and its log is -inf. That is the correct limit and an
-# unusable metric: it serializes as -Infinity, which is not valid strict JSON,
-# and it makes range_sigma_m raise on a zero linear SNR once track accuracy is
-# enabled. Cases that reach the floor are flagged with mti_target_nulled.
+# Improvement factor reported for a target in the canceller's null, in dB.
+# mti_target_gain is zero at zero Doppler and at every blind speed (to within
+# NULL_GAIN_TOLERANCE), so the improvement factor is zero there and its log is
+# -inf. That is the correct limit and an unusable metric: it serializes as
+# -Infinity, which is not valid strict JSON, and it makes range_sigma_m raise on
+# a zero linear SNR once track accuracy is enabled. Only a true null is reported
+# at this value, flagged with mti_target_nulled; a finite attenuation, however
+# deep, is reported as computed.
 MTI_IMPROVEMENT_FLOOR_DB = -60.0
 
 # Relative target gain |H|^2 / G at or below which a target counts as sitting
-# in the canceller's null when the clutter cancels perfectly. A blind speed is
+# in the canceller's null: RadarModel treats it as removed, and with perfectly
+# stationary clutter its improvement factor is 0 rather than inf. A blind speed is
 # omega = 2 pi k, and sin(2 pi k) is ~1e-16 rather than 0 in floating point,
 # so the computed gain there is ~1e-31, not 0; testing `gain > 0` called that a
 # passband target. Far below any gain a real Doppler offset produces at the

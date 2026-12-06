@@ -750,10 +750,13 @@ def cmd_sensitivity(args: argparse.Namespace) -> int:
 
     print(f"Running OAT sensitivity: {len(param_ranges)} parameters, {args.steps} steps each")
 
+    # Track the requested metric; oat_sensitivity's defaults are comms metrics,
+    # so a radar metric such as snr_margin_db would otherwise produce no rows.
     sweep_df = oat_sensitivity(
         arch,
         scenario,
         param_ranges,
+        metric_keys=[args.metric] if args.metric else None,
         requirements=requirements,
         n_steps=args.steps,
     )

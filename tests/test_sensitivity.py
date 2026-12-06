@@ -200,3 +200,16 @@ class TestSweptCasesAreValidated:
         # pa_efficiency is bounded le=1: 1.5 evaluates without error (it just
         # reports less DC power than RF out), so only the validator stops it
         assert list(df["value"]) == [0.5, 1.0]
+
+
+class TestMisspelledSweepParametersAreReported:
+    def test_unknown_field_raises(self, baseline_arch, baseline_scenario):
+        """Only validation failures are skipped. A typo used to raise from
+        setattr; inside the sweep's try block it would vanish, leave an empty
+        frame, and crash compute_sensitivity_coefficients with KeyError."""
+        with pytest.raises((ValueError, AttributeError), match="nxx"):
+            oat_sensitivity(baseline_arch, baseline_scenario, {"array.nxx": [4, 16]})
+
+    def test_unknown_path_raises(self, baseline_arch, baseline_scenario):
+        with pytest.raises(AttributeError):
+            oat_sensitivity(baseline_arch, baseline_scenario, {"arry.nx": [4, 16]})

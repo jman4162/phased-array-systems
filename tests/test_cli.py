@@ -412,6 +412,21 @@ class TestCLIEndToEnd:
         ret = cmd_pareto(args_pareto)
         assert ret == 0
 
+    def test_cmd_sensitivity_reports_the_requested_radar_metric(self, capsys):
+        """The sweep used oat_sensitivity's comms defaults, so --metric
+        snr_margin_db on a radar config printed a header and no rows."""
+        from phased_array_systems.cli import cmd_sensitivity
+
+        args = argparse.Namespace(
+            config=CONFIGS_DIR / "radar_mti.yaml",
+            output=None,
+            steps=3,
+            plot=False,
+            metric="snr_margin_db",
+        )
+        assert cmd_sensitivity(args) == 0
+        assert "S=" in capsys.readouterr().out
+
     def test_cmd_sensitivity(self, tmp_path, capsys):
         """Test cmd_sensitivity runs OAT analysis."""
         from phased_array_systems.cli import cmd_sensitivity

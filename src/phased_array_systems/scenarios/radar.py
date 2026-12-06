@@ -1,5 +1,6 @@
 """Radar detection scenario definition."""
 
+import math
 from typing import Literal
 
 from pydantic import Field, computed_field, model_validator
@@ -211,6 +212,12 @@ class RadarDetectionScenario(ScenarioBase):
                     "target_radial_velocity_ms is only used by the MTI canceller's "
                     "Doppler response; set mti_n_pulse, or it would be silently ignored"
                 )
+            # Checked against the fields the user set, since the default is not None.
+            if "mti_improvement_limit_db" in self.model_fields_set:
+                raise ValueError(
+                    "mti_improvement_limit_db caps the MTI canceller's improvement; "
+                    "set mti_n_pulse, or it would be silently ignored"
+                )
             return self
         # Deferred: models.radar imports this module back through equation.py.
         from phased_array_systems.models.radar.mti import MAX_VALIDATED_N_PULSE
@@ -233,12 +240,25 @@ class RadarDetectionScenario(ScenarioBase):
                 "nothing for the canceller to suppress, and the requested filter "
                 "would be silently ignored"
             )
-        if self.clutter_velocity_std_ms == 0.0 and self.mti_improvement_limit_db is None:
-            raise ValueError(
-                "clutter_velocity_std_ms = 0 cancels perfectly, so the MTI improvement "
-                "is infinite; with mti_improvement_limit_db = None nothing caps it and "
-                "the metrics would carry inf. Set mti_improvement_limit_db"
+        if self.mti_improvement_limit_db is None and self.prf_hz is not None:
+            from phased_array_systems.models.radar.mti import (
+                clutter_spectral_std_hz,
+                mti_improvement_factor,
+                normalized_clutter_spread_rad,
             )
+
+            sigma_omega = normalized_clutter_spread_rad(
+                clutter_spectral_std_hz(self.clutter_velocity_std_ms, self.wavelength_m),
+                self.prf_hz,
+            )
+            if math.isinf(mti_improvement_factor(self.mti_n_pulse, sigma_omega)):
+                raise ValueError(
+                    f"clutter_velocity_std_ms = {self.clutter_velocity_std_ms} cancels "
+                    "perfectly (zero, or small enough that the clutter residue underflows), "
+                    "so the MTI improvement is infinite; with mti_improvement_limit_db = None "
+                    "nothing caps it and the metrics would carry inf. Set "
+                    "mti_improvement_limit_db"
+                )
         if self.mti_n_pulse > self.n_pulses:
             raise ValueError(
                 f"mti_n_pulse ({self.mti_n_pulse}) exceeds n_pulses ({self.n_pulses}): "

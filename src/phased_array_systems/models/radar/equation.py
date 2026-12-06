@@ -282,6 +282,7 @@ class RadarModel:
         if scenario.mti_n_pulse is not None and scenario.clutter_type != "none":
             from phased_array_systems.models.radar.mti import (
                 MTI_IMPROVEMENT_FLOOR_DB,
+                NULL_GAIN_TOLERANCE,
                 blind_speed_ms,
                 clutter_spectral_std_hz,
                 doppler_shift_hz,
@@ -306,72 +307,68 @@ class RadarModel:
             mti_metrics["mti_blind_speed_ms"] = v_blind
             mti_metrics["mti_unambiguous_range_m"] = unambiguous_range_m(scenario.prf_hz)
 
+            averaged = mti_improvement_factor(scenario.mti_n_pulse, sigma_omega)
             if scenario.target_radial_velocity_ms is None:
                 # Target velocity unknown: credit the Doppler-averaged gain.
-                improvement = mti_improvement_factor(scenario.mti_n_pulse, sigma_omega)
-                mti_metrics["mti_target_near_blind"] = False
+                improvement = averaged
             else:
                 # Target velocity known: credit what the filter does to *this*
                 # target. The averaged figure is not merely optimistic at a
-                # blind speed, it is qualitatively wrong -- the canceller nulls
+                # blind speed, it is qualitatively wrong: the canceller nulls
                 # the target along with the clutter, and the averaged model
                 # still reports a detection.
+                #
+                # Penalty only, on both paths. At a favourable Doppler the
+                # canceller combines pulses coherently and |H|^2 exceeds the
+                # noise gain G (by 2x for N = 2, 8/3x for N = 3). The
+                # integration budget below already treats the canceller outputs
+                # as independent samples, so crediting that coherent gain as
+                # well would count it twice. A known velocity can therefore
+                # lower the credited figure below the Doppler average, never
+                # raise it above.
                 f_d = doppler_shift_hz(scenario.target_radial_velocity_ms, scenario.wavelength_m)
                 omega_d = 2.0 * math.pi * f_d / scenario.prf_hz
-                improvement = mti_improvement_factor_at_doppler(
-                    scenario.mti_n_pulse, sigma_omega, omega_d
-                )
                 mti_metrics["target_doppler_hz"] = f_d
+                improvement = min(
+                    averaged,
+                    mti_improvement_factor_at_doppler(scenario.mti_n_pulse, sigma_omega, omega_d),
+                )
 
                 # The same response on the thermal path. The canceller passes
                 # noise with power gain G and the target with |H(omega_d)|^2, so
-                # the target's SNR changes by |H|^2 / G; crediting the response
-                # to the SCR alone left a blind-speed target detected whenever
-                # the clutter was weak. Penalty only: at a favourable Doppler
-                # |H|^2 / G reaches 2 (N = 2) or 8/3 (N = 3), but that is the
-                # canceller coherently combining pulses, and the integration
-                # budget below already treats its outputs as independent
-                # samples, so crediting it here would count that gain twice.
-                # Floored like the improvement factor, for the same reason.
+                # the target's SNR changes by |H|^2 / G. Crediting the response
+                # to the SCR alone left a target near a blind speed detected
+                # whenever the clutter was weak.
                 relative_gain = mti_target_gain(scenario.mti_n_pulse, omega_d) / mti_signal_gain(
                     scenario.mti_n_pulse
                 )
-                floor_linear = 10.0 ** (MTI_IMPROVEMENT_FLOOR_DB / 10.0)
-                if relative_gain <= floor_linear:
+                if relative_gain <= NULL_GAIN_TOLERANCE:
+                    # In the null to floating-point precision: sin(2 pi k) is
+                    # ~1e-16, not 0, so an exact blind speed lands here rather
+                    # than at exactly zero. Anything above this is a finite
+                    # attenuation (at most 120 dB) and is applied as computed.
                     mti_target_nulled = True
                     mti_thermal_loss_db = -MTI_IMPROVEMENT_FLOOR_DB
                 elif relative_gain < 1.0:
                     mti_thermal_loss_db = -10.0 * math.log10(relative_gain)
                 mti_metrics["mti_target_snr_loss_db"] = mti_thermal_loss_db
-                # Distance to the nearest blind speed, as a fraction of the
-                # blind-speed interval; within a tenth of it the canceller is
-                # taking more than ~1 dB out of the target itself.
-                v_r = abs(scenario.target_radial_velocity_ms)
-                near = abs(v_r / v_blind - round(v_r / v_blind))
-                mti_metrics["mti_target_near_blind"] = bool(near < 0.1)
+                # Reported only when the velocity is known; without it the
+                # answer is unknown, and False would pass a "not near blind"
+                # requirement on no evidence.
+                mti_metrics["mti_target_near_blind"] = mti_thermal_loss_db > 1.0
 
             improvement_db = 10.0 * math.log10(improvement) if improvement > 0 else -math.inf
 
-            # Clamp both ways, for different reasons.
-            #
             # The ceiling is physical: the canceller model is unbounded
             # (infinite for perfectly stationary clutter) while real MTI is held
             # to roughly 30-60 dB by transmitter stability, phase noise and
             # converter dynamic range.
-            #
-            # The floor is not physical, it is numerical. mti_target_gain is
-            # exactly zero at zero Doppler -- an ordinary crossing target, not
-            # just the blind-speed corner -- so the improvement factor is zero
-            # and its log is -inf. Left alone that reaches the metrics dict, is
-            # written as -Infinity by json.dump, and makes range_sigma_m raise
-            # once target_accel_max_ms2 turns on track accuracy. Targets very
-            # near a null give a finite but equally meaningless -200 dB, so the
-            # floor applies to both.
             limit = scenario.mti_improvement_limit_db
             if limit is None and improvement_db == math.inf:
                 # Perfectly stationary clutter, or a spread so narrow the residue
-                # underflows. The validator rejects the zero-spread case at load;
-                # this catches the rest rather than writing inf to the metrics.
+                # underflows. The validator rejects both at load; this catches a
+                # scenario that skipped validation rather than writing inf to
+                # the metrics.
                 raise ValueError(
                     "MTI improvement is unbounded (the clutter cancels perfectly) and "
                     "mti_improvement_limit_db is None; set a ceiling"
@@ -383,7 +380,12 @@ class RadarModel:
                 mti_improvement_db = improvement_db
                 mti_metrics["mti_improvement_limited"] = False
 
-            if mti_improvement_db < MTI_IMPROVEMENT_FLOOR_DB:
+            # A nulled target's improvement is reported at the floor. The floor
+            # is not physical, it is numerical: the true figure is zero (log
+            # -inf), which json.dump writes as -Infinity and which makes
+            # range_sigma_m raise once track accuracy is on. Only a true null
+            # reaches it; a finite attenuation is reported as computed.
+            if mti_target_nulled or improvement_db == -math.inf:
                 mti_improvement_db = MTI_IMPROVEMENT_FLOOR_DB
                 mti_target_nulled = True
             mti_metrics["mti_target_nulled"] = mti_target_nulled
@@ -395,9 +397,9 @@ class RadarModel:
         # the target enters here.
         scnr_db = compute_scnr(snr_single_db - mti_thermal_loss_db, scr_db)
         if mti_target_nulled:
-            # The floors keep the metrics finite, but a floored -60 dB can be
-            # beaten by a close-range target's raw SNR. A nulled target is gone
-            # from the canceller output, so no downstream figure (Pd, margin,
+            # A target in the null is gone from the canceller output. The floor
+            # values above keep the metrics finite, but a close-range target's
+            # raw SNR could beat them, so no downstream figure (Pd, margin,
             # detection range, track accuracy) may treat it as received above
             # the floor.
             scnr_db = min(scnr_db, MTI_IMPROVEMENT_FLOOR_DB)
