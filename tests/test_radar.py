@@ -929,7 +929,7 @@ class TestScenarioConfigurationIsValidatedAtLoad:
     into an evaluation.
 
     Each of these used to be discovered by RadarModel.evaluate as a per-case
-    ValueError the batch runner recorded as bad physics, or -- worse -- not
+    ValueError the batch runner recorded as bad physics, or worse, not
     discovered at all: an MTI canceller requested without clutter simply
     vanished, which is the silent-drop failure that put extra="forbid" on
     ScenarioBase in the first place.
@@ -1140,8 +1140,8 @@ class TestNulledTargetsStayFinite:
         return evaluate_case(arch, RadarDetectionScenario(**base))
 
     def test_zero_doppler_target_is_floored_not_infinite(self):
-        """A crossing target has zero radial velocity -- an ordinary input, not
-        just the blind-speed corner -- and the canceller removes it entirely."""
+        """A crossing target has zero radial velocity (an ordinary input, not
+        just the blind-speed corner), and the canceller removes it entirely."""
         metrics = self._case(target_radial_velocity_ms=0.0)
         assert metrics["mti_target_nulled"] is True
         assert math.isfinite(metrics["mti_improvement_db"])
@@ -1176,7 +1176,7 @@ class TestNulledTargetsStayFinite:
 
 class TestCancellerLengthIsBoundedToItsValidatedDomain:
     """``SERIES_MAX_U`` is not N-aware, so above the switchover the expm1 form
-    still cancels once C(2N-2, N-1) outgrows the residue -- at N = 24,
+    still cancels once C(2N-2, N-1) outgrows the residue: at N = 24,
     sigma_omega = 0.1 the residue comes back negative and the caller is told
     their input is out of range. Real cancellers are 2 to 4 pulses.
     """

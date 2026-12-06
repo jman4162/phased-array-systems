@@ -335,8 +335,8 @@ class TestManeuverLag:
         """With Gamma_D = 0 the MMSE collapses to the sensor-noise term.
 
         POMR Eq. (19.60)'s noise term is Mahafza Eq. (11.94) written
-        differently -- (2a^2 + b(2 - 3a)) against (2a^2 - 3ab + 2b) over the
-        same denominator -- so this asserts the identity rather than carrying
+        differently, (2a^2 + b(2 - 3a)) against (2a^2 - 3ab + 2b) over the
+        same denominator, so this asserts the identity rather than carrying
         a third transcription of it.
         """
         alpha, beta = alpha_beta_gains(1.0)
@@ -359,7 +359,7 @@ class TestManeuverFitOutsideItsBand:
     @pytest.mark.parametrize("gamma_d", [5.3e4, 8e4, 1e6, 1e9])
     def test_process_noise_stays_positive_far_outside_the_fit(self, gamma_d):
         """A 4 g target on a 10 s revisit measured to 5 cm gives Gamma_D = 8e4,
-        which is an ordinary corner of a trade study -- the largest arrays and
+        which is an ordinary corner of a trade study: the largest arrays and
         the widest bandwidths. It used to return a negative sigma_v and abort
         the case from inside tracking_index."""
         sigma_v = process_noise_from_maneuver(gamma_d, 40.0)

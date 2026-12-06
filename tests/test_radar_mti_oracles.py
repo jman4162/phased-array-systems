@@ -77,7 +77,7 @@ def _closed_form_two_pulse(sigma_omega: float) -> float:
     """FRSP Eq. (5.52): I = 1/(1 - rho[1]). Written out independently.
 
     The denominator sums to zero at sigma_omega = 0, so it is evaluated with
-    ``expm1`` -- the identical formula, without the cancellation. Written
+    ``expm1``: the identical formula, without the cancellation. Written
     literally as ``1 - exp(-s^2/2)`` this oracle carries a relative error of
     1.0e-10 at sigma_omega = 0.001, which is larger than the tolerance the
     test asserts: it would fail the package for being *more* accurate than the
@@ -279,8 +279,8 @@ class TestARSR3WorkedCase:
         """I_req = 15 - (3 - 35.6) = 47.6 dB.
 
         Judged against I, which is what RadarModel credits to the SCR budget.
-        Quoting this figure against CA -- which the docs and example 08 did
-        until v0.15.0 -- puts the verdict a full signal gain G out.
+        Quoting this figure against CA, as the docs and example 08 did
+        until v0.15.0, puts the verdict a full signal gain G out.
         """
         assert required_improvement_factor_db(
             TARGET_RCS_DBSM, 35.6, REQUIRED_SCR_DB

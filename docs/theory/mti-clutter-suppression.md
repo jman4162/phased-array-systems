@@ -83,7 +83,7 @@ $$
 I \to \frac{1}{(N-1)!} \left(\frac{2}{\sigma_\omega^2}\right)^{N-1}
 $$
 
-which is unbounded, and physically so -- perfectly correlated clutter cancels
+which is unbounded, and physically so: perfectly correlated clutter cancels
 exactly. Real MTI does not: transmitter stability, phase noise and converter
 dynamic range hold it to roughly 30-60 dB, none of which this model represents.
 `RadarDetectionScenario.mti_improvement_limit_db` (default 60 dB) caps the applied
@@ -92,7 +92,7 @@ quietly bank 200 dB of subclutter visibility.
 
 There is a floor as well, and it is numerical rather than physical. The response
 at the target Doppler is *exactly* zero at zero Doppler and at every blind speed,
-so the improvement factor is zero and its logarithm is $-\infty$ -- the correct
+so the improvement factor is zero and its logarithm is $-\infty$. That is the correct
 limit and an unusable metric, since it serializes as `-Infinity` and reaches the
 track-accuracy chain as a zero linear SNR. The applied figure is floored at
 `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and `mti_target_nulled` marks the cases that
@@ -129,8 +129,8 @@ canceller than the requirement needs. `examples/configs/radar_mti.yaml` had it
 right all along, testing `mti_improvement_db >= 47.6`.
 
 $G$ is the gain averaged over an unknown target Doppler. Where the target's
-radial velocity is known, `mti_target_gain` gives $|H(\omega_d)|^2$ — what the
-filter does to *that* target — which is zero at the blind speeds below.
+radial velocity is known, `mti_target_gain` gives $|H(\omega_d)|^2$, what the
+filter does to *that* target, which is zero at the blind speeds below.
 
 ## Blind speeds
 
@@ -150,9 +150,9 @@ canceller is configured, so a requirement can test them. Setting
 at the target Doppler in place of the average $G$, together with
 `mti_target_near_blind`. Without it a target sitting exactly on a blind speed was
 awarded the full improvement factor and reported $P_d \approx 1$ while the
-canceller was nulling it along with the clutter. A target *at* a null -- including
+canceller was nulling it along with the clutter. A target *at* a null (including
 zero radial velocity, which is an ordinary crossing target rather than a corner
-case -- is floored and flagged with `mti_target_nulled` rather than reported as
+case) is floored and flagged with `mti_target_nulled` rather than reported as
 $-\infty$.
 
 ## Worked case: ARSR-3
@@ -169,11 +169,11 @@ spread 1.16 km/hr, 2 m² target at 30 nmi, 15 dB required S/C.
 | Clutter RCS | 3637 m² = 35.6 dBsm |
 | Required improvement $I_{req}$ | 15 − (3 − 35.6) = **47.6 dB** |
 | $\sigma_c$, $\sigma_\omega$ | 2.79 Hz, 0.0438 rad |
-| Two-pulse: $I$, $G$, $CA$ | **30.2 dB**, 3.0 dB, 27.2 dB — insufficient |
-| Three-pulse: $I$, $G$, $CA$ | **57.3 dB**, 7.8 dB, 49.5 dB — sufficient |
+| Two-pulse: $I$, $G$, $CA$ | **30.2 dB**, 3.0 dB, 27.2 dB: insufficient |
+| Three-pulse: $I$, $G$, $CA$ | **57.3 dB**, 7.8 dB, 49.5 dB: sufficient |
 
 The three-pulse canceller is the shortest binomial canceller that meets the
-requirement — on $I$, which is the comparison the detection chain makes. The
+requirement on $I$, which is the comparison the detection chain makes. The
 verdict happens to be the same on $CA$ for this case, because 47.6 dB falls
 outside the 49.5–57.3 dB window where the two disagree; a 52 dB requirement
 would have split them.

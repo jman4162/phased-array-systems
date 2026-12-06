@@ -28,7 +28,7 @@ and reduces to them exactly (verified in the oracle tests):
 That denominator is where the difficulty is. Written literally it is a
 difference of terms of magnitude C(2N-2, N-1) whose true value is
 O(sigma_omega^(2N-2)), so it loses every significant digit for a narrow clutter
-spectrum -- 100% error at a 1 mm/s spread for N = 3, and a negative residue
+spectrum: 100% error at a 1 mm/s spread for N = 3, and a negative residue
 raised as a spurious "out of valid range" for N >= 4. :func:`_clutter_residue`
 evaluates it through two exact rearrangements instead, machine-accurate over
 N = 2..8 and sigma_omega = 1e-8..5, with the small-spread limit
@@ -39,13 +39,13 @@ Signal gain and clutter attenuation are reported separately because they are
 not interchangeable. Improvement factor I = G * CA is the figure of merit that
 belongs in a detection budget, since it accounts for both the filter's gain on
 the target and its rejection of clutter; clutter attenuation alone understates
-the benefit, and so does a *required* figure quoted against CA -- see
-:func:`required_improvement_factor_db`.
+the benefit, and so does a *required* figure quoted against CA (see
+:func:`required_improvement_factor_db`).
 
 G is the gain averaged over an unknown target Doppler. Where the target's
 radial velocity is known, :func:`mti_target_gain` gives what the filter does to
 that target specifically, which is zero at the blind speeds of
-:func:`blind_speed_ms` -- there the canceller nulls the target along with the
+:func:`blind_speed_ms`. There the canceller nulls the target along with the
 clutter, and the averaged figure of merit is not merely optimistic but
 qualitatively wrong.
 
@@ -151,7 +151,7 @@ def canceller_autocorrelation(n_pulse: int) -> list[int]:
 # argument u = sigma_omega * (N - 1). Below it the power series' terms peak at
 # m ~ u^2/2 <= 2, so at most one bit is lost to its alternating signs; above it
 # the lag sum's own cancellation is O(1). The two agree to ~1e-12 at the
-# boundary for N = 2..8, which is asserted in the oracle tests -- the constant
+# boundary for N = 2..8, which is asserted in the oracle tests; the constant
 # is measured, not tuned.
 SERIES_MAX_U = 2.0
 
@@ -191,7 +191,7 @@ def _clutter_residue(n_pulse: int, sigma_omega_rad: float) -> float:
     Written over the weight autocorrelation as ``sum_d a_d rho_c[d]``. Because
     sum_d a_d = (sum_k w_k)^2 = 0 for any binomial canceller, that sum is a
     difference of terms of magnitude C(2N-2, N-1) whose true value is
-    O(sigma_omega^(2N-2)) -- for a three-pulse canceller at a 1 mm/s clutter
+    O(sigma_omega^(2N-2)). For a three-pulse canceller at a 1 mm/s clutter
     spread the result is 1e-15 assembled from terms of magnitude 6, i.e. pure
     rounding noise, and for N >= 4 it goes negative and the function used to
     reject the caller's perfectly valid input.
@@ -206,7 +206,7 @@ def _clutter_residue(n_pulse: int, sigma_omega_rad: float) -> float:
     An N-pulse binomial canceller has an (N-1)-order zero at DC, so S_m is
     identically zero for every m < N-1: all of the cancellation *is* those
     leading terms, and the series simply does not compute them. They must be
-    skipped rather than evaluated -- they are exactly zero in integer
+    skipped rather than evaluated: they are exactly zero in integer
     arithmetic but not in floating point, and adding them back injects an error
     that grows like eps/sigma_omega^2 relative to the answer.
 
@@ -278,7 +278,7 @@ def mti_improvement_factor(n_pulse: int, sigma_omega_rad: float) -> float:
     so perfectly stationary clutter (sigma_omega = 0) returns ``math.inf``:
     it is perfectly correlated pulse to pulse and cancels exactly. That is a
     documented limit of the model, not a bad input, and the caller is expected
-    to cap it -- ``RadarModel`` does, via
+    to cap it, as ``RadarModel`` does via
     ``RadarDetectionScenario.mti_improvement_limit_db``. A design should not
     lean on the uncapped figure, which passes 200 dB for a narrow spectrum and
     a long canceller, far beyond the phase noise, transmitter stability and
@@ -317,7 +317,7 @@ def mti_improvement_factor_at_doppler(
 
     :func:`mti_improvement_factor` credits the Doppler-averaged gain G, which
     is the right figure when the target velocity is unknown and badly wrong at
-    a blind speed -- there the average says the canceller helps by G while the
+    a blind speed, where the average says the canceller helps by G while the
     filter is actually nulling the target.
     """
     if sigma_omega_rad < 0:
@@ -354,8 +354,8 @@ def required_improvement_factor_db(
 
     This is a required *improvement factor*, and it must be judged against I,
     not against CA. It was named for clutter attenuation until v0.15.0, which
-    put it a full signal gain G -- 3.0 dB for a two-pulse canceller, 7.8 dB for
-    a three-pulse -- away from the quantity ``RadarModel`` actually credits to
+    put it a full signal gain G (3.0 dB for a two-pulse canceller, 7.8 dB for
+    a three-pulse) away from the quantity ``RadarModel`` actually credits to
     the SCR budget, so a canceller that met the requirement could be reported
     as falling short of it.
     """

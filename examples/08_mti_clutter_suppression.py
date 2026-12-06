@@ -70,7 +70,7 @@ def main() -> None:
         ca_db = 10 * math.log10(mti_clutter_attenuation(n, sigma_omega))
         # Judged on I, not CA. I = G*CA is what the detection budget consumes
         # and what RadarModel credits to the SCR, so comparing the requirement
-        # against CA understates every canceller by its signal gain G -- 3.0 dB
+        # against CA understates every canceller by its signal gain G: 3.0 dB
         # for the two-pulse, 7.8 dB for the three-pulse.
         verdict = "meets requirement" if i_db >= i_req else "insufficient"
         print(f"  {n:>2}  {i_db:>7.1f}  {g_db:>6.1f}  {ca_db:>7.1f}   {verdict}")

@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 # Try to import phased-array-modeling (actual package name: phased_array)
 try:
     from phased_array import (
+        array_factor_uv,
         chebyshev_taper_2d,
         compute_taper_efficiency,
         cosine_taper_2d,
@@ -89,19 +90,19 @@ class PhasedArrayAdapter:
     Beamwidth convention
     --------------------
     ``beamwidth_az_deg`` and ``beamwidth_el_deg`` are the half-power widths in
-    each principal plane **at the scenario's scan angle**. The scan is in the
+    azimuth and elevation **at the scenario's scan angle**. The scan is in the
     azimuth plane (``scan_phi_deg = 0``), so azimuth carries the 1/cos(phi)
     broadening of Curry Eq. (8.9) and elevation does not. Both paths emit them
-    on this convention, and no consumer should broaden them again -- doing so
+    on this convention, and no consumer should broaden them again. Doing so
     squared the factor for every track metric until v0.15.0, and did it only
     when the pattern backend happened to be installed. The elevation width is
-    measured in the steered beam's principal plane; for a fan beam (ny much
-    smaller than nx) scanned past about 70 degrees that planar width reads
-    narrower than broadside, as explained where the cut is taken.
+    measured along the steered beam's -3 dB ridge (u = sin(scan), sweeping v),
+    so an unimpaired array reports its broadside elevation width at any scan;
+    impairments still change it.
 
     ``beamwidth_{az,el}_broadside_deg`` are the same widths at broadside. Use
-    these wherever a *scan-invariant* footprint is wanted -- tiling a search
-    volume, for instance, where the beam sweeps the whole sector and pinning
+    these wherever a *scan-invariant* footprint is wanted, such as tiling a search
+    volume, where the beam sweeps the whole sector and pinning
     the footprint to one scan angle biases the beam count badly (44% low at 60
     degrees). Use the scanned widths for anything that looks in one direction:
     measurement accuracy, and the clutter resolution cell.
@@ -114,7 +115,7 @@ class PhasedArrayAdapter:
     (16x16 uniform at 75 degrees: 15.0 degrees from the pattern, 24.4 from the
     analytical branch).
 
-    Cost: the pattern path evaluates four 721-point cuts per case -- azimuth and
+    Cost: the pattern path evaluates four 721-point cuts per case: azimuth and
     elevation on the steered, impaired weights, and the same two on the clean
     taper for the broadside pair. Each cut is O(n_points * n_elements), so on a
     large array in a wide DOE sweep this is the dominant term in the antenna
@@ -238,38 +239,31 @@ class PhasedArrayAdapter:
         tp_az_db = 20 * np.log10(np.abs(tp_az) + 1e-12)
         tp_az_db = tp_az_db - np.max(tp_az_db)  # Normalize to peak
 
-        # Elevation cut: the principal plane of the steered beam, the great
-        # circle through the beam direction b = (sin theta_s, 0, cos theta_s)
-        # and the y axis, d(e) = cos(e) b + sin(e) y_hat for e in [-90, 90].
-        # At broadside it is exactly the phi = 90 cut.
+        # Elevation cut: along the steered beam's -3 dB ridge. Hold
+        # u = sin(theta_s), sweep v = sin(e) for e in [-90, 90], and apply the
+        # element pattern as on the broadside phi = 90 cut. The array factor of
+        # the steered weights at (sin theta_s, v) is the broadside array factor
+        # at (0, v) times whatever the impairments do, so an unimpaired array
+        # reports its broadside elevation width at any azimuth scan, and phase
+        # quantization and element failures still show.
         #
-        # Two earlier cuts measured the wrong thing. phi = 90 passes through
+        # Three earlier cuts measured something else. phi = 90 passes through
         # broadside while the beam is elsewhere: at a 30 degree scan its peak
         # is 5.8e-13, under the 1e-12 floor below, so compute_beamwidth saw a
-        # flat pattern and returned NaN. Holding u = sin(theta_s) and sweeping
-        # v traces a cone, not a plane; near endfire that cone runs along the
-        # edge of visible space, where the element pattern collapses, and its
-        # window shrinks to +/-(90 - scan). A 2x2 array at 89 degrees read 1.6
-        # degrees for a 52-degree beam, and 16x2 at 70 degrees returned NaN.
-        theta_s = np.radians(scan_angle_deg)
-        e_deg = np.linspace(-90.0, 90.0, 721)
-        e_rad = np.radians(e_deg)
-        u_el = np.cos(e_rad) * np.sin(theta_s)
-        v_el = np.sin(e_rad)
-        w_el = np.cos(e_rad) * np.cos(theta_s)
-        theta_el = np.arccos(np.clip(w_el, -1.0, 1.0))
-        phi_el = np.arctan2(v_el, u_el)
-        tp_el = total_pattern(
-            theta_el,
-            phi_el,
-            geom.x,
-            geom.y,
-            weights,
-            k,
-            element_pattern_func=element_pattern,
-            cos_exp_theta=element_cos_exp,
-        )
-        tp_el_db = 20 * np.log10(np.abs(tp_el) + 1e-12)
+        # flat pattern and returned NaN. The same ridge traced in visible space
+        # runs along the edge of visible space near endfire, where the element
+        # pattern collapses and the window shrinks to +/-(90 - scan): a 2x2
+        # array at 89 degrees read 1.6 degrees for a 52-degree beam. The great
+        # circle through the beam and the y axis leaves the ridge, so a fan
+        # beam read narrow from modest scans (32x4: 0.93x broadside at 30
+        # degrees, 0.85x at 60). Sweeping v over the whole [-1, 1] interval,
+        # visible or not, is what makes the width scan-invariant.
+        e_deg = theta_deg
+        u_ridge = np.full_like(theta_rad, np.sin(np.radians(scan_angle_deg)))
+        phi_el_bs = np.full_like(theta_rad, np.pi / 2)
+        af_el = array_factor_uv(u_ridge, np.sin(theta_rad), geom.x, geom.y, weights, k)
+        ep_el = element_pattern(theta_rad, phi_el_bs, cos_exp_theta=element_cos_exp)
+        tp_el_db = 20 * np.log10(np.abs(ep_el * af_el) + 1e-12)
         tp_el_db = tp_el_db - np.max(tp_el_db)
 
         # 6. Extract metrics from computed patterns.
@@ -277,15 +271,7 @@ class PhasedArrayAdapter:
         # These are measured on the *steered* pattern, so beamwidth_az_deg
         # already carries the 1/cos(scan) broadening. That is the convention
         # (see the class docstring), and evaluate.py must not apply it a second
-        # time. For a square or near-square array the principal-plane
-        # elevation width matches the broadside width to 0.1% out to a
-        # 75 degree scan. A fan beam (ny much smaller than nx) scanned far in
-        # azimuth reads narrower: the beam's -3 dB ridge follows the
-        # u = sin(theta_s) cone, the great circle leaves that ridge, and the
-        # azimuth factor cuts the planar width down (0.83x broadside for 32x4
-        # at 75 degrees, 0.60x for 16x2 at 70). That is the width in this
-        # plane, not a numerical artifact. compute_beamwidth normalizes to the
-        # cut's own peak.
+        # time. compute_beamwidth normalizes to the cut's own peak.
         beamwidth_az = compute_beamwidth(tp_az_db, theta_deg)
         beamwidth_el = compute_beamwidth(tp_el_db, e_deg)
         # Scan-invariant footprint, for consumers that tile a search volume
@@ -293,7 +279,7 @@ class PhasedArrayAdapter:
         # taper rather than by dividing the scanned width back out by
         # cos(scan): the 1/cos law is only a model of what the steered cut
         # does, and backing it out is 31% off by a 75 degree scan. Impairments
-        # are deliberately excluded -- this is the array's nominal tiling
+        # are deliberately excluded: this is the array's nominal tiling
         # footprint, not a performance metric.
         #
         # Both planes are measured this way. Aliasing the elevation width to
@@ -301,7 +287,6 @@ class PhasedArrayAdapter:
         # azimuth width with an impaired elevation one inside a single solid
         # angle, which is neither of the two conventions.
         clean_weights = taper_weights.astype(complex)
-        phi_el_bs = np.full_like(theta_rad, np.pi / 2)
         broadside_widths = []
         for phi_cut in (phi_az, phi_el_bs):
             tp_bs = total_pattern(
@@ -424,7 +409,7 @@ class PhasedArrayAdapter:
 
         # Beamwidth approximations for a rectangular array
         # BW ≈ 0.886 / (N * d_lambda) radians (uniform-taper form; tapers
-        # broaden this slightly, not modeled here -- see the class docstring,
+        # broaden this slightly, not modeled here; per the class docstring,
         # the two paths are not interchangeable to better than ~25% on a
         # tapered array)
         beamwidth_az_broadside_deg = np.degrees(0.886 / (nx * arch.array.dx_lambda))

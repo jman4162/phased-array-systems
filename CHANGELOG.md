@@ -14,23 +14,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it already carries Curry Eq. (8.9)'s 1/cos(phi); the track-accuracy block then
   applied it again, and applied it to elevation as well, which does not broaden at
   all because the scan is azimuth-only. Every `sigma_*` and `track_*` metric was
-  wrong by 1/cos(phi) or its square whenever `scan_angle_deg > 0` -- 4x at the
-  75-degree scan a 60-degree-limit array is swept to in a DOE -- and by a
+  wrong by 1/cos(phi) or its square whenever `scan_angle_deg > 0` (4x at the
+  75-degree scan a 60-degree-limit array is swept to in a DOE), and by a
   different amount depending on whether the pattern backend was installed, since
   the analytical fallback emitted broadside widths. `beamwidth_{az,el}_deg` are
   now defined as the widths *at the scan angle* on both paths and are consumed as
-  such. No shipped config moves: both use `scan_angle_deg: 0.0`.
+  such. The analytical path computes the azimuth broadening in direction-cosine
+  space, arcsin(sin(phi) + du/2) - arcsin(sin(phi) - du/2), which matches
+  1/cos(phi) to first order (0.2% for a 2-degree beam at 60 degrees) and stays
+  bounded near endfire, where 1/cos gives a 16x16 array a 73-degree beam at 85
+  degrees against 20. No shipped config moves: both use `scan_angle_deg: 0.0`.
 - **The elevation beamwidth was measured off the beam** (`models/antenna/adapter.py`).
   The elevation cut was taken at phi = 90, which passes through broadside while a
   steered beam is elsewhere. At a 30-degree scan that cut peaks at 5.8e-13, below
   the 1e-12 pattern floor, so `compute_beamwidth` saw a flat pattern and returned
   NaN; at 60 degrees it landed on a sidelobe and returned that sidelobe's skirt.
-  The cut now follows the steered beam's elevation principal plane, the great
-  circle through the beam direction and the y axis, and reduces exactly to the old
-  cut at broadside. Square arrays hold their broadside elevation width to 0.1% out
-  to a 75-degree scan. A fan beam scanned far in azimuth reads narrower in this
-  plane (0.83x broadside for 32x4 at 75 degrees, 0.60x for 16x2 at 70), because
-  its -3 dB ridge follows the u = sin(theta_s) cone and a planar cut leaves it.
+  The width is now measured along the steered beam's -3 dB ridge: u = sin(theta_s)
+  held, v = sin(e) swept over [-1, 1], and the element pattern applied as on the
+  broadside cut. An unimpaired array reports its broadside elevation width at any
+  azimuth scan, and phase quantization and element failures still change it.
+  Broadside results are unchanged. A cut in the beam's principal plane (the great
+  circle through the beam and the y axis) was considered and rejected: it leaves a
+  fan beam's ridge and reads it narrow from modest scans, 0.93x broadside for 32x4
+  at 30 degrees and 0.85x at 60, which would make `sigma_angle_el_deg` and the
+  rain-clutter cell optimistic.
 - **The MTI improvement factor lost every significant digit on narrow clutter
   spectra** (`models/radar/mti.py`). Its denominator is a difference of terms of
   magnitude C(2N-2, N-1) whose value is O(sigma_omega^(2N-2)): at a 1 mm/s spread
@@ -38,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported 158 dB was rounding noise, and for N >= 4 the residue went negative and
   was reported to the user as an out-of-range input. Rewritten over the weight
   autocorrelation as a power series that starts at the canceller's (N-1)-order DC
-  null -- where the vanishing leading terms are skipped rather than computed --
-  with an `expm1` branch for wide spectra. Machine-accurate over N = 2..8 and
+  null, skipping the vanishing leading terms instead of computing them, with an
+  `expm1` branch for wide spectra. Machine-accurate over N = 2..8 and
   sigma_omega = 1e-8..5, and it restores monotonicity in N, which the old form
   violated near sigma_omega = 2e-4. Perfectly stationary clutter now returns
   infinity, the documented limit, rather than raising, and so does a positive
@@ -71,20 +78,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The track block, the search timeline and the clutter cell now share
   `models/antenna/beamwidths.resolve_beamwidths`. It rejects non-numeric,
   non-finite, zero and negative widths, falls back to the other width convention
-  (converting azimuth by one cos(scan)) and then to the analytic 0.886/(N d)
-  widths, and sets `beamwidth_fallback_used` whenever it fell back. The fixed
+  (converting azimuth with the same direction-cosine broadening as the analytical
+  path) and then to the analytic 0.886/(N d) widths, and sets `beamwidth_fallback_used` whenever it fell back. The fixed
   5-degree placeholder is gone: it is a plausible width for a 20x20 array, so
   results built on it looked real.
 - **MTI configuration errors were found at evaluate time, or not at all**
   (`scenarios/radar.py`). `mti_n_pulse` without `prf_hz` raised mid-run, where the
   batch runner recorded it as bad physics rather than a bad config; with
-  `clutter_type: none` it was silently ignored -- the same vanishing-parameter
+  `clutter_type: none` it was silently ignored, the same vanishing-parameter
   failure that put `extra="forbid"` on `ScenarioBase`; and `mti_n_pulse > n_pulses`
   was accepted, awarding a single-pulse dwell 57 dB of three-pulse improvement.
   All three are now `model_validator` checks, as are `target_radial_velocity_ms`
-  without `mti_n_pulse` (silently ignored) and a zero clutter spread with no
-  improvement ceiling (an infinite improvement written to the metrics, which
-  `json.dump` serializes as `Infinity`). `RadarModel` raises on a dwell shorter
+  or an explicit `mti_improvement_limit_db` without `mti_n_pulse` (both silently
+  ignored), and a clutter spread that cancels perfectly with no improvement
+  ceiling: zero, or small enough that the residue underflows (an infinite
+  improvement written to the metrics, which `json.dump` serializes as
+  `Infinity`). `RadarModel` raises on a dwell shorter
   than its canceller instead of clamping it to one output, because `model_copy`
   and `setattr` skip the validator. `scan_angle_deg` is bounded `lt=90`
   (endfire has no aperture, and `compute_scan_loss` already returned infinity
@@ -96,7 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one-pulse dwell under a three-pulse canceller ran and was credited the
   canceller's improvement. Swept objects are now rebuilt through
   `model_validate`, and rejected sweep points are skipped like any other invalid
-  combination.
+  combination. Only a validation failure is skipped: a misspelled field or path
+  still raises.
+- **`pasys sensitivity --metric` was ignored** (`cli.py`). The sweep tracked
+  `oat_sensitivity`'s default comms metrics, so a radar metric such as
+  `snr_margin_db` printed a header and no rows.
 - `maneuver_lag_m` no longer carries a second copy of
   `variance_reduction_position`, and `evaluate.py` uses `MONOPULSE_SNR_FLOOR_DB`
   instead of a hardcoded 13.0.
@@ -119,41 +132,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test them. Setting the new `target_radial_velocity_ms` credits the canceller its
   response at the target Doppler (`mti_target_gain`,
   `mti_improvement_factor_at_doppler`) in place of the Doppler average, and emits
-  `target_doppler_hz` and `mti_target_near_blind`. A target sitting on a blind
+  `target_doppler_hz` and `mti_target_near_blind` (true when the canceller costs
+  the target more than 1 dB; omitted when the velocity is unknown). A target sitting on a blind
   speed was previously awarded the full improvement factor and reported
   `pd_achieved` near 1.0 while the canceller was nulling it along with the clutter.
   The response reaches the thermal SNR as well as the SCR: the canceller passes
   noise with power gain G and the target with |H|^2, so the target loses
-  10 log10(G / |H|^2) dB, emitted as `mti_target_snr_loss_db`. This is a penalty
-  only. At a favourable Doppler |H|^2 / G reaches 2 for a two-pulse canceller,
-  but that is the canceller combining pulses coherently, and the integration
-  budget already treats its outputs as independent samples, so crediting it would
-  count the gain twice. Without the thermal term, a target 0.1% off a blind speed
+  10 log10(G / |H|^2) dB, emitted as `mti_target_snr_loss_db`. Both paths are
+  penalty only. At a favourable Doppler |H|^2 / G reaches 2 for a two-pulse
+  canceller and 8/3 for a three-pulse, but that is the canceller combining pulses
+  coherently, and the integration budget already treats its outputs as
+  independent samples, so crediting it would count the gain twice. The thermal
+  loss is therefore floored at zero, and the known-Doppler improvement factor is
+  capped at the Doppler-averaged one, which it would otherwise exceed by up to
+  4.3 dB against clutter. Without the thermal term, a target 0.1% off a blind speed
   in sea state 0 kept its 45 dB SNR and reported `pd_achieved = 1.0`.
 - `beamwidth_{az,el}_broadside_deg`, the scan-invariant beam footprint, measured
   from the unsteered taper rather than by dividing the scanned width back out by
-  cos(scan) -- which is 31% off by a 75-degree scan. The search timeline consumes
+  cos(scan), which is 31% off by a 75-degree scan. The search timeline consumes
   these, because the beam tiles the whole search volume rather than looking in one
   direction; pinning its footprint to one scan angle understated the beam count by
   44% at 60 degrees, and so reported an optimistic frame time and
   `timeline_occupancy`.
 
-- `mti_target_nulled`, true when the canceller removes the target along with
-  the clutter. `mti_target_gain` is *exactly* zero at zero Doppler and at every
-  blind speed, so the improvement factor is zero there and its log is -inf.
-  That is the right limit and an unusable metric: it serialized as
-  `-Infinity`, which no strict JSON reader accepts, and it reached
-  `range_sigma_m` as a zero linear SNR, aborting the case with "snr_db must
-  give positive linear SNR" whenever `target_accel_max_ms2` was also set. A
-  zero radial velocity is an ordinary crossing target, not just the
-  blind-speed corner. The improvement factor is now floored at
-  `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB), symmetric with the ceiling added above.
-  A floored figure can still be beaten by a close-range target's raw SNR, so a
-  nulled target's single-pulse SCNR is capped at the floor too, and Pd, margin,
-  detection range and track accuracy cannot treat it as received. With perfectly
-  stationary clutter the null is decided with a tolerance (`NULL_GAIN_TOLERANCE`),
-  because sin(2 pi) evaluates to 2.4e-16 rather than zero and a bare `gain > 0`
-  test awarded a blind-speed target the full ceiling.
+- `mti_target_nulled`, true when the target sits in the canceller's null to
+  floating-point precision (|H|^2 / G at or below `NULL_GAIN_TOLERANCE`, 1e-12).
+  `mti_target_gain` is zero at zero Doppler and at every blind speed, so the
+  improvement factor is zero there and its log is -inf. That is the right limit
+  and an unusable metric: it serialized as `-Infinity`, which no strict JSON
+  reader accepts, and it reached `range_sigma_m` as a zero linear SNR, aborting
+  the case with "snr_db must give positive linear SNR" whenever
+  `target_accel_max_ms2` was also set. A zero radial velocity is an ordinary
+  crossing target, not just the blind-speed corner. A nulled target's improvement
+  is reported at `MTI_IMPROVEMENT_FLOOR_DB` (-60 dB) and its single-pulse SCNR is
+  capped there, so Pd, margin, detection range and track accuracy cannot treat it
+  as received. A finite attenuation, however deep, is applied as computed, so Pd
+  falls smoothly as the velocity approaches a blind speed. The null needs a
+  tolerance because sin(2 pi) evaluates to 2.4e-16 rather than zero, and a bare
+  `gain > 0` test awarded a blind-speed target the full ceiling.
 
 ### Changed
 
@@ -173,11 +189,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   index). Both were previously accepted. No shipped config uses either value.
 - MTI misconfiguration is rejected at config load rather than mid-run:
   `mti_n_pulse` without `prf_hz`, with `clutter_type: none`, or greater than
-  `n_pulses`; `target_radial_velocity_ms` without `mti_n_pulse`; and
-  `clutter_velocity_std_ms: 0` with `mti_improvement_limit_db: null`.
+  `n_pulses`; `target_radial_velocity_ms` or `mti_improvement_limit_db` without
+  `mti_n_pulse`; and a `clutter_velocity_std_ms` of zero (or small enough that
+  the residue underflows) with `mti_improvement_limit_db: null`.
 - OAT sensitivity sweeps skip points the model validators reject, including the
   non-integer values `linspace` produces for an integer field such as
-  `n_pulses`. Those points used to run with the invalid value.
+  `n_pulses`. Those points used to run with the invalid value. A misspelled
+  sweep parameter raises.
 - Radar metrics carry `beamwidth_fallback_used`.
 - `beamwidth_el_broadside_deg` is measured from the clean unsteered taper, as
   `beamwidth_az_broadside_deg` already was, instead of being aliased to the
@@ -185,14 +203,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as one solid angle, so mixing a clean width with an impaired one was neither
   convention.
 - When the broadside keys are missing, the search timeline converts the scanned
-  widths (azimuth times cos(scan)) and then uses the analytic widths, so metrics
+  widths (azimuth through the direction-cosine broadening) and then uses the
+  analytic widths, so metrics
   from a source that does not emit the broadside keys no longer tile the search
   volume with a 5-degree placeholder beam.
 - `required_clutter_attenuation_db` is renamed `required_improvement_factor_db`,
   with a deprecated alias for one release. It returns
   (S/C)_required - (sigma_t - sigma_c), which is a required *improvement factor*
-  and must be judged against I, not CA -- a full signal gain G apart, 3.0 dB for a
-  two-pulse canceller and 7.8 dB for a three-pulse. `examples/08` and
+  and must be judged against I, not CA. The two are a full signal gain G apart,
+  3.0 dB for a two-pulse canceller and 7.8 dB for a three-pulse. `examples/08` and
   `docs/theory/mti-clutter-suppression.md` compared it against CA, which
   `examples/configs/radar_mti.yaml` had never done. No verdict in the shipped
   worked case changes: 47.6 dB falls outside the 49.5-57.3 dB window where the two

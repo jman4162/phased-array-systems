@@ -46,7 +46,7 @@ case sits above the floor rather than silently extrapolating.
 $\theta_{3dB}$ here is the beamwidth **at the scan angle**, which is what the
 antenna model reports. Curry Eq. (8.9)'s scan broadening
 $\theta_\phi = \theta_B / \cos\phi$ is therefore already in the number and this
-chain must not apply it again — until v0.15.0 it did, squaring the factor on
+chain must not apply it again. Until v0.15.0 it did, squaring the factor on
 azimuth (4x at a 75 degree scan) and inventing one on elevation, which does not
 broaden at all because the scan is azimuth-only. `scan_broadened_beamwidth_deg`
 remains available for a caller holding a broadside figure.
@@ -72,7 +72,7 @@ $\sigma_v = \kappa_1(\Gamma_D) A_{max}$ lets a design state a physical maneuver
 instead of a process-noise variance, but POMR fits $\kappa_1$ only over
 $0.01 \le \Gamma_D \le 10$. The quadratic is concave in $\log_{10}\Gamma_D$ and
 crosses zero at $\Gamma_D = 5.2\times10^4$, past which it returns a negative
-process-noise sigma — a 4 g target on a 10 s revisit measured to 5 cm reaches
+process-noise sigma. A 4 g target on a 10 s revisit measured to 5 cm reaches
 $8\times10^4$, so this is an ordinary corner of a trade study rather than an
 exotic one. The fit is floored at 1% of the peak maneuver, and
 `track_fit_extrapolated_{range,crossrange}` marks every case outside the fitted

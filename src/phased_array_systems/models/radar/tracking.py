@@ -79,7 +79,7 @@ GAMMA_D_FIT_MAX = 10.0
 
 # Floor on the extrapolated kappa_1_min. The fit crosses zero at
 # Gamma_D = 5.2e4 and goes negative above it; sigma_v cannot be negative, and
-# zero is no better -- it drives alpha = beta = 0, where the VRR and maneuver
+# zero is no better: it drives alpha = beta = 0, where the VRR and maneuver
 # lag are undefined. 1% of the peak maneuver keeps the filter well posed while
 # making it obvious that the fit has stopped contributing.
 KAPPA_1_MIN_FLOOR = 0.01
@@ -328,7 +328,7 @@ def process_noise_from_maneuver(gamma_d: float, accel_max_ms2: float) -> float:
 
     The extrapolation has a hard end. The quadratic is concave in log10 and
     crosses zero at Gamma_D = 5.2e4, beyond which it returns a *negative*
-    process-noise sigma -- unphysical, and it used to abort the case from
+    process-noise sigma. That is unphysical, and it used to abort the case from
     inside :func:`tracking_index` with an error naming none of this. The
     highest-performance corner of a trade study reaches it easily: a 4 g target
     on a 10 s revisit measured to 5 cm gives Gamma_D = 8e4. The fit is

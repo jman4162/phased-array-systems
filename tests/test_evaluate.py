@@ -788,7 +788,7 @@ class TestScanBroadeningAppliedOnce:
     Until v0.15.0 evaluate_case multiplied both principal planes by 1/cos(phi)
     on top of what the pattern path had already measured, so azimuth carried
     the factor squared (4x at a 75 degree scan) and elevation carried one it
-    has no physical source for -- the scan is azimuth-only. Because the
+    has no physical source for, since the scan is azimuth-only. Because the
     analytical fallback emitted broadside widths, the size of the error also
     depended on whether the pattern backend happened to be installed.
     """
@@ -837,9 +837,9 @@ class TestScanBroadeningAppliedOnce:
         assert ratio == pytest.approx(2.0, rel=0.1)
 
     def test_elevation_does_not_broaden_with_azimuth_scan(self):
-        """The cut is the steered beam's elevation principal plane, which for a
-        square array keeps the broadside width at any azimuth scan (to 0.1% out
-        to 75 degrees). Held to 2% as the original regression bound."""
+        """The width is measured along the steered beam's ridge, which for an
+        unimpaired array is the broadside width at any azimuth scan. Held to 2%
+        as the original regression bound."""
         broadside = evaluate_case(self._arch(), self._scenario(0.0))
         scanned = evaluate_case(self._arch(), self._scenario(60.0))
         assert scanned["beamwidth_el_deg"] == pytest.approx(broadside["beamwidth_el_deg"], rel=0.02)
@@ -987,14 +987,18 @@ class TestBroadsideWidthsExcludeImpairments:
         )
 
 
-class TestElevationCutIsThePrincipalPlane:
-    """The scanned elevation width is measured in the great circle through the
-    steered beam and the y axis, d = cos(e) b + sin(e) y_hat.
+class TestElevationWidthIsMeasuredAlongTheRidge:
+    """The scanned elevation width is measured along the steered beam's -3 dB
+    ridge, u = sin(theta_s), with v = sin(e) swept over [-1, 1] and the element
+    pattern taken as on the broadside elevation cut.
 
-    Holding u = sin(theta_s) and sweeping v traces a cone instead. Near
-    endfire that cone runs along the edge of visible space, where the element
-    pattern collapses, and its visible window shrinks to +/-(90 - scan): a
-    short array's elevation beam was cut down or never crossed -3 dB at all.
+    For an unimpaired array this is the broadside width at any azimuth scan,
+    which is what monopulse elevation accuracy and the clutter cell depend on.
+    Three earlier cuts measured something else. phi = 90 passes through
+    broadside and returned NaN at a 30-degree scan. The same ridge traced in
+    visible space lost its window near endfire. The great circle through the
+    beam and the y axis leaves the ridge, so a fan beam read narrow from modest
+    scans: 32x4 at 0.85x broadside at 60 degrees, 16x2 at 0.81x at 30.
     """
 
     @staticmethod
@@ -1012,32 +1016,56 @@ class TestElevationCutIsThePrincipalPlane:
         )
         return evaluate_case(arch, scenario)
 
+    @pytest.mark.parametrize(("nx", "ny", "scan"), [(32, 4, 60.0), (16, 2, 30.0), (32, 4, 30.0)])
+    def test_fan_beam_keeps_its_broadside_elevation_width(self, nx, ny, scan):
+        metrics = self._metrics(nx, ny, scan)
+        assert metrics["beamwidth_el_deg"] == pytest.approx(
+            metrics["beamwidth_el_broadside_deg"], rel=1e-6
+        )
+
     def test_wide_elevation_beam_at_high_scan_is_finite(self):
-        """16x2 with an isotropic element at 70 degrees: the cone cut never
-        reached -3 dB inside its +/-20 degree window and returned NaN."""
+        """16x2 with an isotropic element at 70 degrees: the visible-space
+        ridge cut never reached -3 dB inside its +/-20 degree window."""
         metrics = self._metrics(16, 2, 70.0, element_cos_exp=0.0)
         assert math.isfinite(metrics["beamwidth_el_deg"])
 
     def test_square_taylor_array_holds_its_broadside_width_near_endfire(self):
-        """The cone cut read 3.5% narrow here from the element pattern alone."""
         metrics = self._metrics(16, 16, 75.0, taper_type="taylor")
         assert metrics["beamwidth_el_deg"] == pytest.approx(
-            metrics["beamwidth_el_broadside_deg"], rel=0.005
+            metrics["beamwidth_el_broadside_deg"], rel=1e-6
         )
 
     def test_small_array_at_grazing_scan_keeps_its_elevation_beam(self):
-        """2x2 at 89 degrees: the cone cut's window was +/-1 degree, so it
-        reported 1.6 degrees for a 52-degree beam."""
+        """2x2 at 89 degrees: the visible-space cut's window was +/-1 degree,
+        so it reported 1.6 degrees for a 52-degree beam."""
         metrics = self._metrics(2, 2, 89.0)
         assert metrics["beamwidth_el_deg"] == pytest.approx(
-            metrics["beamwidth_el_broadside_deg"], rel=0.05
+            metrics["beamwidth_el_broadside_deg"], rel=1e-6
         )
 
     def test_broadside_is_unchanged(self):
-        """At zero scan the principal plane is the phi = 90 cut exactly."""
         metrics = self._metrics(32, 32, 0.0, taper_type="taylor")
         assert metrics["beamwidth_el_deg"] == pytest.approx(
             metrics["beamwidth_el_broadside_deg"], rel=1e-9
+        )
+
+    def test_impairments_still_reach_the_scanned_width(self):
+        """The ridge cut uses the steered, impaired weights; copying the
+        broadside width would drop element failures and quantization."""
+        from phased_array_systems.models.antenna.adapter import PhasedArrayAdapter
+
+        arch = Architecture(
+            array=ArrayConfig(nx=16, ny=16, dx_lambda=0.5, dy_lambda=0.5),
+            rf=RFChainConfig(tx_power_w_per_elem=10.0),
+        )
+        scenario = RadarDetectionScenario(
+            freq_hz=10e9, bandwidth_hz=1e6, range_m=30e3, target_rcs_dbsm=0.0, scan_angle_deg=45.0
+        )
+        impaired = PhasedArrayAdapter().evaluate(
+            arch, scenario, {"failure_rate": 0.3, "meta.seed": 7}
+        )
+        assert impaired["beamwidth_el_deg"] != pytest.approx(
+            impaired["beamwidth_el_broadside_deg"], rel=1e-3
         )
 
 

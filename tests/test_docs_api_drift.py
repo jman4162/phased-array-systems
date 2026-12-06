@@ -182,7 +182,7 @@ def test_documented_yaml_scenario_keys_are_real_fields(doc):
 
     This is where the drift this file exists to prevent actually lived:
     `pulse_width_s` and friends sat in `docs/api/io.md`'s scenario block, which
-    neither of the other two guards reads -- one globs `examples/configs/`, the
+    neither of the other two guards reads: one globs `examples/configs/`, the
     other parses ```python fences.
     """
     bad: list[str] = []
