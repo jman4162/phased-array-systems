@@ -171,7 +171,10 @@ class RFChainConfig(BaseModel):
         pa_efficiency: Power amplifier efficiency (0-1)
         noise_figure_db: Receiver noise figure (dB)
         n_tx_beams: Number of simultaneous transmit beams
-        feed_loss_db: Feed network loss (dB)
+        feed_loss_db: Feed network (beamformer) loss (dB). What it costs depends
+            on ``feed_behind_amplifiers``
+        feed_behind_amplifiers: Whether the feed network sits behind the element
+            amplifiers. None decides from the T/R module description
         system_loss_db: Additional system losses (dB)
     """
 
@@ -183,6 +186,15 @@ class RFChainConfig(BaseModel):
     noise_figure_db: float = Field(default=3.0, ge=0, description="Noise figure (dB)")
     n_tx_beams: int = Field(default=1, ge=1, description="Number of TX beams")
     feed_loss_db: float = Field(default=1.0, ge=0, description="Feed network loss (dB)")
+    feed_behind_amplifiers: bool | None = Field(
+        default=None,
+        description=(
+            "True: the feed network follows the LNA on receive and precedes the PA on "
+            "transmit, so its loss enters the RX cascade as a last stage and leaves "
+            "radiated power alone. False: its loss is charged in full. None: True when "
+            "the architecture has a trm with an rx_chain, otherwise False."
+        ),
+    )
     system_loss_db: float = Field(default=0.0, ge=0, description="Additional system losses (dB)")
     rx_stages: list[dict[str, float | str]] | None = Field(
         default=None,
@@ -463,6 +475,28 @@ class Architecture(BaseModel):
         if derived:
             self.rf = self.rf.model_copy(update=derived)
         return self
+
+    @model_validator(mode="after")
+    def check_feed_has_a_receive_chain(self) -> "Architecture":
+        """A feed behind the amplifiers needs their gain to refer its loss to."""
+        if self.rf.feed_behind_amplifiers and not self.rf.rx_stages:
+            raise ValueError(
+                "feed_behind_amplifiers=True needs rf.rx_stages or trm.rx_chain: the feed "
+                "loss is divided by the gain ahead of it, which is otherwise unknown"
+            )
+        return self
+
+    @property
+    def feed_behind_amplifiers(self) -> bool:
+        """Whether the feed network sits behind the element amplifiers.
+
+        The explicit ``rf.feed_behind_amplifiers`` wins. Otherwise a T/R module
+        with a receive chain implies it. ``rx_stages`` alone does not, because
+        it may describe a receiver that follows a passive feed.
+        """
+        if self.rf.feed_behind_amplifiers is not None:
+            return self.rf.feed_behind_amplifiers
+        return self.trm is not None and bool(self.trm.rx_chain) and bool(self.rf.rx_stages)
 
     @property
     def n_elements(self) -> int:

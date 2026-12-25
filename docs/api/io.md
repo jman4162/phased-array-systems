@@ -156,6 +156,7 @@ architecture:
     noise_figure_db: 3.0      # Default: 3.0
     n_tx_beams: 1             # Default: 1
     feed_loss_db: 1.0         # Default: 1.0
+    feed_behind_amplifiers: null  # Default: null (decided from trm)
     system_loss_db: 0.0       # Default: 0.0
 
   cost:

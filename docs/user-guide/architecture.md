@@ -124,7 +124,8 @@ The `RFChainConfig` class defines transmit and receive chain parameters.
 | `pa_efficiency` | float | `0.3` | Power amplifier efficiency (0-1) |
 | `noise_figure_db` | float | `3.0` | Receiver noise figure (dB) |
 | `n_tx_beams` | int | `1` | Number of TX beams |
-| `feed_loss_db` | float | `1.0` | Feed network loss (dB) |
+| `feed_loss_db` | float | `1.0` | Feed network (beamformer) loss (dB); see [Feed Network Loss](#feed-network-loss) |
+| `feed_behind_amplifiers` | bool or None | `None` | Whether the feed sits behind the element amplifiers; `None` decides from `trm` |
 | `system_loss_db` | float | `0.0` | Additional system losses (dB) |
 
 ### Example
@@ -155,6 +156,24 @@ P_{DC} = \frac{P_{tx,total}}{\eta_{PA}}
 $$
 
 Where $\eta_{PA}$ is the PA efficiency.
+
+### Feed Network Loss
+
+What `feed_loss_db` costs depends on where the feed network sits.
+
+| Array | Receive | Transmit |
+|-------|---------|----------|
+| T/R module at each element (`trm` with an `rx_chain`) | Last stage of the RX cascade, so it is divided by the gain ahead of it | Ahead of the PA, so EIRP is unchanged |
+| Anything else | Charged in full | Charged in full |
+
+Behind a 25 dB LNA with a 3 dB noise figure, 3 dB of feed loss raises the noise
+figure by about 0.01 dB. The radar model charges a passive feed once, not once each way.
+
+`rx_stages` without a `trm` keeps the full charge, because it may describe a
+receiver that follows a passive feed. Set `feed_behind_amplifiers=True` if the
+first stages sit at the elements. Put losses between the amplifiers and the
+radiators, such as a circulator, in `system_loss_db`. Leave the feed out of
+`rx_chain` and `rx_stages` when it is given by `feed_loss_db`.
 
 ## CostConfig
 

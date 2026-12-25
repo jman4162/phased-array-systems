@@ -91,6 +91,8 @@ class RadarModel:
                   absent and the boresight directivity is used instead
                 - beamwidth_az_deg: Azimuth beamwidth (for clutter cell)
                 - beamwidth_el_deg: Elevation beamwidth (for clutter cell)
+                - feed_loss_in_cascade: True when cascade_nf_db already holds
+                  the feed network loss, which is then not charged here
 
         Returns:
             Dictionary with radar metrics:
@@ -164,8 +166,10 @@ class RadarModel:
         # Range resolution
         range_resolution_m = scenario.range_resolution_m
 
-        # System losses (feed network + additional system losses)
-        system_loss_db = arch.rf.feed_loss_db + arch.rf.system_loss_db
+        # System losses. A feed network already counted in the RX cascade (it
+        # sits behind the element amplifiers) must not be charged again.
+        feed_loss_db = 0.0 if context.get("feed_loss_in_cascade") else arch.rf.feed_loss_db
+        system_loss_db = feed_loss_db + arch.rf.system_loss_db
 
         # Target RCS
         rcs_dbsm = scenario.target_rcs_dbsm

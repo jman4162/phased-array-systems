@@ -5,6 +5,26 @@ All notable changes to phased-array-systems will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Beamformer loss behind the element amplifiers was charged in full**
+  (`evaluate.py`, `models/radar/equation.py`, `models/comms/link_budget.py`).
+  `feed_loss_db` was subtracted from SNR and EIRP even when a T/R module puts an
+  LNA and a PA between the feed and the radiators. For an architecture with a
+  `trm` that has an `rx_chain`, the feed is now the last stage of the RX cascade
+  and no longer reduces EIRP. Behind a 25 dB, 3 dB NF LNA, 3 dB of feed loss now
+  costs 0.01 dB of radar SNR, not 3 dB. **Results change for `trm`
+  architectures**: SNR and EIRP rise by up to `feed_loss_db` (1 dB by default),
+  `system_loss_db` in the radar metrics no longer includes the feed, and the
+  `cascade_*` metrics do. Architectures without a `trm` are unchanged.
+
+### Added
+
+- `RFChainConfig.feed_behind_amplifiers` overrides the automatic choice: `True`
+  for `rx_stages` that sit at the elements, `False` to restore the full charge.
+
 ## [0.15.0] - 2026-12-06
 
 ### Fixed
