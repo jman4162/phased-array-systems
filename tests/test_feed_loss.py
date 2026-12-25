@@ -87,6 +87,22 @@ def test_the_automatic_choice_can_be_overridden_both_ways():
     assert forced_off["snr_single_pulse_db"] == pytest.approx(passive["snr_single_pulse_db"])
 
 
+def test_a_receiver_chain_that_replaces_the_modules_is_not_assumed_ahead_of_the_feed():
+    """Explicit rx_stages may run past the feed to the mixer and IF amplifier.
+
+    Placing the feed after all of them would divide its loss by gain it never
+    sees, so 10 dB of loss would all but disappear.
+    """
+    receiver = [
+        LNA,
+        {"name": "mixer", "gain_db": -7.0, "nf_db": 7.0},
+        {"name": "if_amp", "gain_db": 40.0, "nf_db": 4.0},
+    ]
+    lossless = evaluate_case(arch(module(), feed_loss_db=0.0, rx_stages=receiver), RADAR)
+    lossy = evaluate_case(arch(module(), feed_loss_db=10.0, rx_stages=receiver), RADAR)
+    assert lossless["snr_single_pulse_db"] - lossy["snr_single_pulse_db"] == pytest.approx(10.0)
+
+
 def test_feed_behind_amplifiers_needs_a_receive_chain():
     """Without a gain ahead of the feed its loss would silently vanish."""
     with pytest.raises(ValueError, match="rx_stages"):

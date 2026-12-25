@@ -37,7 +37,7 @@ Where:
 
 - $P_{tx}$ = Total transmit power (dBW)
 - $G_{tx}$ = Transmit antenna gain (dBi)
-- $L_{tx}$ = Transmit losses (feed + system)
+- $L_{tx}$ = Transmit losses (feed + system; [T/R module arrays](architecture.md#feed-network-loss) leave out the feed)
 
 ### SNR Calculation
 

@@ -189,10 +189,10 @@ class RFChainConfig(BaseModel):
     feed_behind_amplifiers: bool | None = Field(
         default=None,
         description=(
-            "True: the feed network follows the LNA on receive and precedes the PA on "
-            "transmit, so its loss enters the RX cascade as a last stage and leaves "
-            "radiated power alone. False: its loss is charged in full. None: True when "
-            "the architecture has a trm with an rx_chain, otherwise False."
+            "True: the feed network follows every rx_stages entry on receive and "
+            "precedes the PA on transmit, so its loss enters the RX cascade as a last "
+            "stage and leaves radiated power alone. False: its loss is charged in full. "
+            "None: True when rx_stages comes from trm.rx_chain, otherwise False."
         ),
     )
     system_loss_db: float = Field(default=0.0, ge=0, description="Additional system losses (dB)")
@@ -490,13 +490,18 @@ class Architecture(BaseModel):
     def feed_behind_amplifiers(self) -> bool:
         """Whether the feed network sits behind the element amplifiers.
 
-        The explicit ``rf.feed_behind_amplifiers`` wins. Otherwise a T/R module
-        with a receive chain implies it. ``rx_stages`` alone does not, because
-        it may describe a receiver that follows a passive feed.
+        The explicit ``rf.feed_behind_amplifiers`` wins. Otherwise it is implied
+        when ``rx_stages`` is the T/R module's own receive chain. Any other
+        ``rx_stages`` may follow a passive feed, or run past the feed into a
+        shared receiver, so where the feed sits among them is unknown.
         """
         if self.rf.feed_behind_amplifiers is not None:
             return self.rf.feed_behind_amplifiers
-        return self.trm is not None and bool(self.trm.rx_chain) and bool(self.rf.rx_stages)
+        if self.trm is None or not self.trm.rx_chain:
+            return False
+        from phased_array_systems.models.rf.trm import chain_to_stages
+
+        return self.rf.rx_stages == chain_to_stages(self.trm.rx_chain)
 
     @property
     def n_elements(self) -> int:

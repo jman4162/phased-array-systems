@@ -161,19 +161,23 @@ Where $\eta_{PA}$ is the PA efficiency.
 
 What `feed_loss_db` costs depends on where the feed network sits.
 
-| Array | Receive | Transmit |
-|-------|---------|----------|
-| T/R module at each element (`trm` with an `rx_chain`) | Last stage of the RX cascade, so it is divided by the gain ahead of it | Ahead of the PA, so EIRP is unchanged |
-| Anything else | Charged in full | Charged in full |
+| Array | Radar SNR | Comms EIRP |
+|-------|-----------|------------|
+| T/R module at each element (`trm` with an `rx_chain`) | Feed is the last stage of the RX cascade, so its loss is divided by the gain ahead of it | Unchanged, because the feed is ahead of the PA |
+| Anything else | Reduced by the full loss, once | Reduced by the full loss |
 
 Behind a 25 dB LNA with a 3 dB noise figure, 3 dB of feed loss raises the noise
-figure by about 0.01 dB. The radar model charges a passive feed once, not once each way.
+figure by about 0.01 dB.
 
-`rx_stages` without a `trm` keeps the full charge, because it may describe a
-receiver that follows a passive feed. Set `feed_behind_amplifiers=True` if the
-first stages sit at the elements. Put losses between the amplifiers and the
-radiators, such as a circulator, in `system_loss_db`. Leave the feed out of
-`rx_chain` and `rx_stages` when it is given by `feed_loss_db`.
+Setting `rx_stages` yourself keeps the full charge, with or without a `trm`,
+because those stages may follow a passive feed or continue past it into a shared
+receiver. Set `feed_behind_amplifiers=True` only if every stage sits ahead of
+the feed. If the chain continues past the feed, put the feed in `rx_stages`
+where it belongs and set `feed_loss_db=0`.
+
+Put losses between the amplifiers and the radiators, such as a circulator, in
+`system_loss_db`. Do not list the feed in `rx_chain` or `rx_stages` and in
+`feed_loss_db` as well.
 
 ## CostConfig
 

@@ -18,12 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   costs 0.01 dB of radar SNR, not 3 dB. **Results change for `trm`
   architectures**: SNR and EIRP rise by up to `feed_loss_db` (1 dB by default),
   `system_loss_db` in the radar metrics no longer includes the feed, and the
-  `cascade_*` metrics do. Architectures without a `trm` are unchanged.
+  `cascade_*` metrics do. Architectures without a `trm`, or with their own
+  `rx_stages`, are unchanged.
 
 ### Added
 
 - `RFChainConfig.feed_behind_amplifiers` overrides the automatic choice: `True`
-  for `rx_stages` that sit at the elements, `False` to restore the full charge.
+  for `rx_stages` that all sit ahead of the feed, `False` to restore the full charge.
 
 ## [0.15.0] - 2026-12-06
 
