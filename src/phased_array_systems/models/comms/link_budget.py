@@ -49,6 +49,8 @@ class CommsLinkModel:
             context: Additional context, may include antenna metrics:
                 - g_peak_db: Antenna gain (uses this if provided)
                 - scan_loss_db: Scan loss (uses this if provided)
+                - feed_loss_in_cascade: True when cascade_nf_db already holds
+                  the feed network loss, which then does not reduce EIRP
 
         Returns:
             Dictionary with link budget metrics:
@@ -99,8 +101,10 @@ class CommsLinkModel:
             if "scan_loss_db" in context:
                 g_tx_db -= context["scan_loss_db"]
 
-        # Transmit losses (feed network + system)
-        tx_loss_db = arch.rf.feed_loss_db + arch.rf.system_loss_db
+        # Transmit losses. A feed network behind the element amplifiers drives
+        # the PAs, so its loss does not reduce the power they radiate.
+        feed_loss_db = 0.0 if context.get("feed_loss_in_cascade") else arch.rf.feed_loss_db
+        tx_loss_db = feed_loss_db + arch.rf.system_loss_db
 
         # EIRP
         eirp_dbw = tx_power_total_dbw + g_tx_db - tx_loss_db

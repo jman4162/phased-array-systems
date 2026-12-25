@@ -114,6 +114,8 @@ class TestTRMEquivalence:
                 rx_stages=chain_to_stages(RX_CHAIN),
                 tx_stages=chain_to_stages(TX_CHAIN),
                 pa_op1db_dbm_per_elem=chain_op1db_dbm(TX_CHAIN),
+                # A T/R module implies this; bare rx_stages do not
+                feed_behind_amplifiers=True,
             ),
             cost=CostConfig(cost_per_elem_usd=100.0),
         )

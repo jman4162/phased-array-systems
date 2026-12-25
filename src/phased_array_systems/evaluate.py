@@ -122,6 +122,18 @@ def evaluate_case(
             )
             for i, s in enumerate(arch.rf.rx_stages)
         ]
+        # A feed network behind the element LNAs is one more passive stage: its
+        # loss is divided by the gain ahead of it. The flag tells the radar and
+        # comms models that the loss is already accounted for here.
+        if arch.feed_behind_amplifiers:
+            stages.append(
+                RFStage(
+                    name="feed_network",
+                    gain_db=-arch.rf.feed_loss_db,
+                    noise_figure_db=arch.rf.feed_loss_db,
+                )
+            )
+            context["feed_loss_in_cascade"] = True
         bw = getattr(scenario, "bandwidth_hz", 1e6)
         cascade_metrics: dict[str, Any] = cascade_analysis(stages, bandwidth_hz=bw)
         metrics.update(

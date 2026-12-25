@@ -37,7 +37,7 @@ Where:
 
 - $P_{tx}$ = Total transmit power (dBW)
 - $G_{tx}$ = Transmit antenna gain (dBi)
-- $L_{tx}$ = Transmit losses (feed + system)
+- $L_{tx}$ = Transmit losses (feed + system; [T/R module arrays](architecture.md#feed-network-loss) leave out the feed)
 
 ### SNR Calculation
 
@@ -313,7 +313,7 @@ print(f"Margin range: {results['link_margin_db'].min():.1f} to {results['link_ma
 # Validate each stage of link budget
 print(f"1. TX Power: {metrics['tx_power_total_dbw']:.2f} dBW")
 print(f"2. + Gain: {metrics['g_tx_db']:.2f} dB")
-print(f"3. - Feed Loss: {arch.rf.feed_loss_db:.2f} dB")
+print(f"3. - Feed Loss: {arch.rf.feed_loss_db:.2f} dB")  # 0 dB if arch.feed_behind_amplifiers
 print(f"4. = EIRP: {metrics['eirp_dbw']:.2f} dBW")
 print(f"5. - Path Loss: {metrics['path_loss_db']:.2f} dB")
 print(f"6. + RX Gain: {metrics['g_rx_db']:.2f} dB")

@@ -124,7 +124,8 @@ The `RFChainConfig` class defines transmit and receive chain parameters.
 | `pa_efficiency` | float | `0.3` | Power amplifier efficiency (0-1) |
 | `noise_figure_db` | float | `3.0` | Receiver noise figure (dB) |
 | `n_tx_beams` | int | `1` | Number of TX beams |
-| `feed_loss_db` | float | `1.0` | Feed network loss (dB) |
+| `feed_loss_db` | float | `1.0` | Feed network (beamformer) loss (dB); see [Feed Network Loss](#feed-network-loss) |
+| `feed_behind_amplifiers` | bool or None | `None` | Whether the feed sits behind the element amplifiers; `None` decides from `trm` |
 | `system_loss_db` | float | `0.0` | Additional system losses (dB) |
 
 ### Example
@@ -155,6 +156,28 @@ P_{DC} = \frac{P_{tx,total}}{\eta_{PA}}
 $$
 
 Where $\eta_{PA}$ is the PA efficiency.
+
+### Feed Network Loss
+
+What `feed_loss_db` costs depends on where the feed network sits.
+
+| Array | Radar SNR | Comms EIRP |
+|-------|-----------|------------|
+| T/R module at each element (`trm` with an `rx_chain`) | Feed is the last stage of the RX cascade, so its loss is divided by the gain ahead of it | Unchanged, because the feed is ahead of the PA |
+| Anything else | Reduced by the full loss, once | Reduced by the full loss |
+
+Behind a 25 dB LNA with a 3 dB noise figure, 3 dB of feed loss raises the noise
+figure by about 0.01 dB.
+
+Setting `rx_stages` yourself keeps the full charge, with or without a `trm`,
+because those stages may follow a passive feed or continue past it into a shared
+receiver. Set `feed_behind_amplifiers=True` only if every stage sits ahead of
+the feed. If the chain continues past the feed, put the feed in `rx_stages`
+where it belongs and set `feed_loss_db=0`.
+
+Put losses between the amplifiers and the radiators, such as a circulator, in
+`system_loss_db`. Do not list the feed in `rx_chain` or `rx_stages` and in
+`feed_loss_db` as well.
 
 ## CostConfig
 

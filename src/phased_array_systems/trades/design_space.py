@@ -73,7 +73,8 @@ class DesignVariable(BaseModel):
         """
         if self.type == "float":
             assert self.low is not None and self.high is not None
-            return self.low + unit_values * (self.high - self.low)
+            values: np.ndarray = self.low + unit_values * (self.high - self.low)
+            return values
         elif self.type == "int":
             assert self.low is not None and self.high is not None
             scaled = self.low + unit_values * (self.high - self.low + 1)
