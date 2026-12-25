@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="https://raw.githubusercontent.com/jman4162/phased-array-systems/main/docs/assets/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -57,7 +57,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
   
@@ -66,7 +66,7 @@
   
   
 
-<script id="__analytics">function __md_analytics(){function e(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],e("js",new Date),e("config","G-XXXXXXXXXX"),document.addEventListener("DOMContentLoaded",(function(){document.forms.search&&document.forms.search.query.addEventListener("blur",(function(){this.value&&e("event","search",{search_term:this.value})}));document$.subscribe((function(){var t=document.forms.feedback;if(void 0!==t)for(var a of t.querySelectorAll("[type=submit]"))a.addEventListener("click",(function(a){a.preventDefault();var n=document.location.pathname,d=this.getAttribute("data-md-value");e("event","feedback",{page:n,data:d}),t.firstElementChild.disabled=!0;var r=t.querySelector(".md-feedback__note [data-md-value='"+d+"']");r&&(r.hidden=!1)})),t.hidden=!1})),location$.subscribe((function(t){e("config","G-XXXXXXXXXX",{page_path:t.pathname})}))}));var t=document.createElement("script");t.async=!0,t.src="https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX",document.getElementById("__analytics").insertAdjacentElement("afterEnd",t)}</script>
+<script id="__analytics">function __md_analytics(){function e(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],e("js",new Date),e("config","G-XXXXXXXXXX"),document.addEventListener("DOMContentLoaded",function(){document.forms.search&&document.forms.search.query.addEventListener("blur",function(){this.value&&e("event","search",{search_term:this.value})});document$.subscribe(function(){var t=document.forms.feedback;if(void 0!==t)for(var a of t.querySelectorAll("[type=submit]"))a.addEventListener("click",function(a){a.preventDefault();var n=document.location.pathname,d=this.getAttribute("data-md-value");e("event","feedback",{page:n,data:d}),t.firstElementChild.disabled=!0;var r=t.querySelector(".md-feedback__note [data-md-value='"+d+"']");r&&(r.hidden=!1)}),t.hidden=!1}),location$.subscribe(function(t){e("config","G-XXXXXXXXXX",{page_path:t.pathname})})});var t=document.createElement("script");t.async=!0,t.src="https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX",document.getElementById("__analytics").insertAdjacentElement("afterEnd",t)}</script>
   
     <script>"undefined"!=typeof __md_analytics&&__md_analytics()</script>
   
@@ -963,6 +963,17 @@
     <span class="md-ellipsis">
       
         Power Calculations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#feed-network-loss" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Feed Network Loss
       
     </span>
   </a>
@@ -2984,6 +2995,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#feed-network-loss" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Feed Network Loss
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3449,7 +3471,13 @@
 <td><code>feed_loss_db</code></td>
 <td>float</td>
 <td><code>1.0</code></td>
-<td>Feed network loss (dB)</td>
+<td>Feed network (beamformer) loss (dB); see <a href="#feed-network-loss">Feed Network Loss</a></td>
+</tr>
+<tr>
+<td><code>feed_behind_amplifiers</code></td>
+<td>bool or None</td>
+<td><code>None</code></td>
+<td>Whether the feed sits behind the element amplifiers; <code>None</code> decides from <code>trm</code></td>
 </tr>
 <tr>
 <td><code>system_loss_db</code></td>
@@ -3479,6 +3507,39 @@ P_{tx,total} = P_{tx,elem} \times N_{elements}
 P_{DC} = \frac{P_{tx,total}}{\eta_{PA}}
 \]</div>
 <p>Where <span class="arithmatex">\(\eta_{PA}\)</span> is the PA efficiency.</p>
+<h3 id="feed-network-loss">Feed Network Loss<a class="headerlink" href="#feed-network-loss" title="Permanent link">&para;</a></h3>
+<p>What <code>feed_loss_db</code> costs depends on where the feed network sits.</p>
+<table>
+<thead>
+<tr>
+<th>Array</th>
+<th>Radar SNR</th>
+<th>Comms EIRP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T/R module at each element (<code>trm</code> with an <code>rx_chain</code>)</td>
+<td>Feed is the last stage of the RX cascade, so its loss is divided by the gain ahead of it</td>
+<td>Unchanged, because the feed is ahead of the PA</td>
+</tr>
+<tr>
+<td>Anything else</td>
+<td>Reduced by the full loss, once</td>
+<td>Reduced by the full loss</td>
+</tr>
+</tbody>
+</table>
+<p>Behind a 25 dB LNA with a 3 dB noise figure, 3 dB of feed loss raises the noise
+figure by about 0.01 dB.</p>
+<p>Setting <code>rx_stages</code> yourself keeps the full charge, with or without a <code>trm</code>,
+because those stages may follow a passive feed or continue past it into a shared
+receiver. Set <code>feed_behind_amplifiers=True</code> only if every stage sits ahead of
+the feed. If the chain continues past the feed, put the feed in <code>rx_stages</code>
+where it belongs and set <code>feed_loss_db=0</code>.</p>
+<p>Put losses between the amplifiers and the radiators, such as a circulator, in
+<code>system_loss_db</code>. Do not list the feed in <code>rx_chain</code> or <code>rx_stages</code> and in
+<code>feed_loss_db</code> as well.</p>
 <h2 id="costconfig">CostConfig<a class="headerlink" href="#costconfig" title="Permanent link">&para;</a></h2>
 <p>The <code>CostConfig</code> class defines cost model parameters.</p>
 <h3 id="parameters_2">Parameters<a class="headerlink" href="#parameters_2" title="Permanent link">&para;</a></h3>
