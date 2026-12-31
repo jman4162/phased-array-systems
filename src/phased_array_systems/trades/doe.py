@@ -122,7 +122,7 @@ def generate_doe_from_dict(
         ...     "array.nx": (4, 16, "int"),
         ...     "array.ny": (4, 16, "int"),
         ...     "rf.tx_power_w_per_elem": (0.5, 2.0),
-        ...     "array.geometry": ["rectangular", "triangular"],
+        ...     "array.taper_type": ["uniform", "taylor"],
         ... }, n_samples=50)
     """
     space = DesignSpace()

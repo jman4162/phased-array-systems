@@ -152,7 +152,7 @@ doe = generate_doe_from_dict(
         "array.nx": (4, 16, "int"),
         "array.ny": (4, 16, "int"),
         "rf.tx_power_w_per_elem": (0.5, 3.0),  # float implied
-        "array.geometry": ["rectangular", "triangular"],  # categorical
+        "array.taper_type": ["uniform", "taylor"],  # categorical
     },
     n_samples=50,
     seed=42,

@@ -48,11 +48,8 @@ The `ArrayConfig` class defines the antenna array geometry.
 
 ### Geometry Types
 
-Currently supported:
-
-- `"rectangular"` - Standard rectangular grid
-- `"circular"` - Circular aperture
-- `"triangular"` - Triangular lattice
+`"rectangular"` is the only geometry the models support. `"circular"` and
+`"triangular"` raise an error when the config loads.
 
 ### Example
 
@@ -123,7 +120,7 @@ The `RFChainConfig` class defines transmit and receive chain parameters.
 | `tx_power_w_per_elem` | float | Required | TX power per element (W) |
 | `pa_efficiency` | float | `0.3` | Power amplifier efficiency (0-1) |
 | `noise_figure_db` | float | `3.0` | Receiver noise figure (dB) |
-| `n_tx_beams` | int | `1` | Number of TX beams |
+| `n_tx_beams` | int | `1` | Number of TX beams. Only 1 is modeled |
 | `feed_loss_db` | float | `1.0` | One-way feed network (beamformer) loss (dB); see [Feed Network Loss](#feed-network-loss) |
 | `feed_behind_amplifiers` | bool or None | `None` | Whether the feed sits behind the element amplifiers; `None` decides from `trm` |
 | `system_loss_db` | float | `0.0` | Additional system losses (dB) |

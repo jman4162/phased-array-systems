@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more modules have failed than the gain and sidelobe margins allow. **Values fall**:
   a 1,024-element array with the default reliability settings goes from 0.9994 to
   0.9952.
+- **Settings that no model used were accepted without notice**
+  (`architecture/config.py`). `geometry` other than `"rectangular"` was evaluated as a
+  rectangular array, and `n_tx_beams` above 1 scored the same as 1. Both now raise at
+  load.
+- **DOE and Pareto runs dropped `trm.*` and `cooling.*` columns**
+  (`trades/runner.py`). `default_architecture_builder` now passes them through, so a
+  study can sweep `trm.technology`.
 - **`system_noise_temperature` mixed two reference planes** (`models/rf/cascade.py`).
   The antenna and receiver terms were referred to the receiver input and the line
   term to the antenna. All three are now referred to the antenna terminals,

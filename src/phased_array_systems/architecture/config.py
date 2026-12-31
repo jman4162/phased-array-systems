@@ -18,7 +18,7 @@ class ArrayConfig(BaseModel):
     """Configuration for the antenna array geometry.
 
     Attributes:
-        geometry: Array geometry type
+        geometry: Element lattice. Only "rectangular" is modeled
         nx: Number of elements in x-direction
         ny: Number of elements in y-direction
         dx_lambda: Element spacing in x-direction (wavelengths)
@@ -67,6 +67,17 @@ class ArrayConfig(BaseModel):
         default=None, ge=1, le=16, description="Phase shifter quantization bits (None=ideal)"
     )
 
+    @field_validator("geometry")
+    @classmethod
+    def validate_geometry_is_modeled(cls, v: str) -> str:
+        """The antenna model builds a rectangular grid whatever this says."""
+        if v != "rectangular":
+            raise ValueError(
+                f"geometry={v!r} is not modeled yet; only 'rectangular' is. It used to "
+                "be accepted and evaluated as a rectangular array"
+            )
+        return v
+
     @field_validator("max_subarray_nx", "max_subarray_ny")
     @classmethod
     def validate_power_of_two(cls, v: int) -> int:
@@ -81,10 +92,6 @@ class ArrayConfig(BaseModel):
     def validate_subarray_constraints(self) -> "ArrayConfig":
         """Validate that array dimensions result in power-of-two sub-arrays."""
         if not self.enforce_subarray_constraint:
-            return self
-
-        if self.geometry != "rectangular":
-            # Sub-array constraints only apply to rectangular arrays for now
             return self
 
         # Check x-direction
@@ -170,7 +177,7 @@ class RFChainConfig(BaseModel):
         tx_power_w_per_elem: Transmit power per element (Watts)
         pa_efficiency: Power amplifier efficiency (0-1)
         noise_figure_db: Receiver noise figure (dB)
-        n_tx_beams: Number of simultaneous transmit beams
+        n_tx_beams: Number of simultaneous transmit beams. Only 1 is modeled
         feed_loss_db: One-way feed network (beamformer) loss (dB). What it costs
             depends on ``feed_behind_amplifiers``
         feed_behind_amplifiers: Whether the feed network sits behind the element
@@ -228,6 +235,17 @@ class RFChainConfig(BaseModel):
     def validate_efficiency(cls, v: float) -> float:
         if not 0 < v <= 1:
             raise ValueError("PA efficiency must be between 0 and 1")
+        return v
+
+    @field_validator("n_tx_beams")
+    @classmethod
+    def validate_single_tx_beam(cls, v: int) -> int:
+        """No model divides power or aperture between transmit beams."""
+        if v != 1:
+            raise ValueError(
+                f"n_tx_beams={v} is not modeled; only 1 is. It used to be accepted and "
+                "ignored. For receive or digital beams use DigitalConfig.n_beams"
+            )
         return v
 
     @field_validator("rx_stages", "tx_stages")

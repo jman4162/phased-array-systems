@@ -204,7 +204,7 @@ space = (
     .add_variable("array.nx", type="int", low=4, high=16)
     .add_variable("array.ny", type="int", low=4, high=16)
     .add_variable("rf.tx_power_w_per_elem", type="float", low=0.5, high=3.0)
-    .add_variable("array.geometry", type="categorical", values=["rectangular", "triangular"])
+    .add_variable("array.taper_type", type="categorical", values=["uniform", "taylor"])
 )
 ```
 
