@@ -44,22 +44,28 @@ def array_equivalent_channel(
 
     with g_eq = eta_t g_avg and f_eq = f_avg / eta_t for taper efficiency
     eta_t. Pair the average channel with tapered gain, or the equivalent
-    channel with the gain of the uniform aperture. Both give the same SNR.
-    This package reports tapered gain (``g_peak_db``), so the average channel
-    is the one to put first in ``rx_stages``.
+    channel with the gain of the uniform aperture. Both give the same SNR for
+    an antenna at 290 K. At other antenna temperatures only the average channel
+    is exact in T_sys = T_ant + 290 (F - 1). This package uses that form and
+    reports tapered gain (``g_peak_db``), so the average channel is the one to
+    put first in ``rx_stages``.
 
     Args:
         gains_db: Gain of each channel from the element to the combiner input
-            (dB), including its attenuator setting. ``-inf`` is a channel
-            that is switched off. Leave out the 1/M split of the combiner;
-            include its dissipative loss
+            (dB), including its attenuator setting. Leave out the 1/M split
+            of the combiner; include its dissipative loss. ``-inf`` is a path
+            the combiner gives zero weight, which adds no signal and no noise.
+            A channel that ends in a load still adds the noise of the load:
+            enter it as a deep pad, such as -80 dB with an 80 dB noise figure
         noise_figures_db: Noise figure of each channel over the same path (dB)
 
     Returns:
         Dictionary with:
             - array_gain_db: Signal gain with the combining gain included
-            - array_nf_db: Noise figure with the combining gain included;
-              negative for most arrays, and not usable in a cascade
+              (Holzman Eq. 4)
+            - array_nf_db: Noise figure with the combining gain included
+              (Holzman Eq. 5); negative for most arrays, and not usable in a
+              cascade
             - channel_gain_eq_db, channel_nf_eq_db: Equivalent channel
               (Holzman Eqs. 6 and 7)
             - channel_gain_avg_db, channel_nf_avg_db: Average channel
@@ -69,7 +75,7 @@ def array_equivalent_channel(
 
     Raises:
         ValueError: If the inputs are empty, not one-dimensional, of different
-            lengths, not physical, or every channel is switched off
+            lengths, not physical, or every channel has zero gain
 
     Examples:
         >>> ch = array_equivalent_channel([25.0] * 64, [3.0] * 64)
@@ -90,11 +96,11 @@ def array_equivalent_channel(
     if g_db.size == 0:
         raise ValueError("at least one channel is required")
     if np.isnan(g_db).any() or np.isposinf(g_db).any():
-        raise ValueError("gains_db must be finite, or -inf for a channel that is off")
+        raise ValueError("gains_db must be finite, or -inf for a path with zero weight")
     if not (np.isfinite(nf_db).all() and (nf_db >= 0.0).all()):
         raise ValueError("noise_figures_db must be finite and >= 0")
     if np.isneginf(g_db).all():
-        raise ValueError("every channel is switched off")
+        raise ValueError("every channel has zero gain")
 
     # Scale out the strongest channel, so extreme gains neither overflow nor
     # vanish; the ratios below do not depend on it.

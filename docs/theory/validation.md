@@ -21,7 +21,7 @@ closed-form identities.
 | System noise temperature | T_sys = T_ant + T₀(F−1) | Identity with kTB+NF at 290 K; satcom case T_ant=60 K, NF=1 dB → T_sys=135.1 K | exact |
 | Noise temperature with line loss | Friis; SNR invariance | Equals T_ant + (L−1)T_line + L·T_rx; same SNR at the antenna and receiver planes; NF equals the Friis cascade of line and receiver | exact |
 | Detection range helper | `RadarModel` | `compute_detection_range` vs `detection_range_m` at T_ant = 60, 100, 290 and 600 K | 1e-9 |
-| Array equivalent channel | Holzman, IEEE Phased Array Symposium 2026; Gatti et al., IEEE TAP 2004 | Direct signal and noise powers for 200 random arrays with receiver and ADC; hand cases 1.8, 1.125 and 25; voltage simulation of a two-stage network, sharing no code | exact / 1% (simulation) |
+| Array equivalent channel | Holzman, IEEE Phased Array Symposium 2026; Gatti et al., IEEE TAP 2004 | Direct signal and noise powers for 200 random arrays with receiver and ADC, and at antenna temperatures from 20 to 600 K; hand cases 1.8, 1.125 and 25; Holzman Eq. 9; voltage simulation of a two-stage network, sharing no code | exact / 1% (simulation) |
 | Friis cascade | Pozar, *Microwave Engineering* | 3-stage textbook chain; stage contributions sum to 100% | exact |
 | ADC quantization SNR | 6.02·ENOB + 1.76 dB | 12-bit → 74.0 dB | 0.1 dB |
 | ADC jitter SNR | −20·log₁₀(2πf·t_j) | 1 ps at 1 GHz → 44.03 dB | 0.02 dB |

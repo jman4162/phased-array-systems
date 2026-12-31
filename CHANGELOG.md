@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`rx_noise_temp_k` was documented as receiver or system temperature.** The
   models use it as the antenna temperature and add the receiver through the noise
   figure. Descriptions and examples now say so; behavior is unchanged.
+- **Receive loss ahead of the LNA was documented as `system_loss_db`**
+  (`docs/user-guide/architecture.md`). That field attenuates the signal and adds no
+  noise, so it is optimistic for an antenna colder than 290 K: at 60 K with an
+  LNA noise figure of 1 dB, 2 dB of loss costs 4.1 dB of SNR, not 2.0. The guide now
+  says to make it the first receive stage. Behavior is unchanged.
 - **The worked example in the radar equation page was 20 dB off**
   (`docs/theory/radar-equation.md`), and its required-SNR table differed from
   `compute_snr_for_pd` by up to 2.4 dB. Both are corrected, and a test now holds the

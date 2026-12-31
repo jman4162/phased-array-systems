@@ -17,7 +17,11 @@ import pytest
 from pydantic import ValidationError
 
 from phased_array_systems.architecture import Architecture, ArrayConfig, RFChainConfig
-from phased_array_systems.models.antenna.taper import compute_taper_efficiency
+from phased_array_systems.evaluate import evaluate_case
+from phased_array_systems.models.antenna.taper import (
+    compute_taper_efficiency,
+    generate_taper_weights,
+)
 from phased_array_systems.models.radar.detection import compute_snr_for_pd
 from phased_array_systems.models.radar.equation import RadarModel, compute_detection_range
 from phased_array_systems.models.rf import (
@@ -127,6 +131,41 @@ class TestDetectionRangeHelper:
         assert range_m / 1e3 == pytest.approx(10.3, abs=0.05)
 
 
+@pytest.mark.parametrize(("antenna_temp_k", "cost_db"), [(60.0, 4.12), (290.0, 2.0)])
+def test_loss_ahead_of_the_lna_as_the_first_stage(antenna_temp_k, cost_db):
+    """The loss attenuates and radiates: T_ant + (L-1) 290 + L T_rx. The docs
+    quote both costs, and the 2 dB that system_loss_db charges at any
+    temperature."""
+    lna = {"name": "lna", "gain_db": 25.0, "nf_db": 1.0}
+    pad = {"name": "circulator", "gain_db": -2.0, "nf_db": 2.0}
+    scenario = RadarDetectionScenario(
+        freq_hz=10e9,
+        bandwidth_hz=1e6,
+        range_m=50e3,
+        target_rcs_dbsm=0.0,
+        rx_noise_temp_k=antenna_temp_k,
+    )
+
+    def snr(stages, system_loss_db=0.0):
+        rf = RFChainConfig(
+            tx_power_w_per_elem=10.0,
+            feed_loss_db=0.0,
+            system_loss_db=system_loss_db,
+            rx_stages=stages,
+        )
+        arch = Architecture(array=ArrayConfig(nx=16, ny=16), rf=rf)
+        return evaluate_case(arch, scenario)["snr_single_pulse_db"]
+
+    by_hand = db(
+        system_noise_temperature(antenna_temp_k, 1.0, 2.0)["system_temp_k"]
+        / system_noise_temperature(antenna_temp_k, 1.0)["system_temp_k"]
+    )
+    cost = snr([lna]) - snr([pad, lna])
+    assert cost == pytest.approx(by_hand)
+    assert cost == pytest.approx(cost_db, abs=0.01)
+    assert snr([lna]) - snr([lna], system_loss_db=2.0) == pytest.approx(2.0)
+
+
 class TestStageNoiseFigureGuard:
     """A stage cannot remove noise. A negative figure means the combining gain
     of the array was folded in, and the antenna gain already carries it."""
@@ -202,12 +241,41 @@ class TestArrayEquivalentChannel:
         assert snr_gain_from_average(ch) == pytest.approx(expected, rel=tol)
         assert snr_gain_from_equivalent(ch) == pytest.approx(expected, rel=tol)
 
-    def test_half_the_array_switched_off(self):
-        """50 live channels of noise factor 2 give 50/2, however many are off."""
+    def test_half_the_paths_with_zero_weight(self):
+        """50 live channels of noise factor 2 give 50/2, however many have no weight."""
         ch = array_equivalent_channel([20.0] * 50 + [-math.inf] * 50, [db(2.0)] * 100)
         assert ch["taper_efficiency"] == pytest.approx(0.5)
         assert snr_gain_from_average(ch) == pytest.approx(25.0)
         assert snr_gain_from_equivalent(ch) == pytest.approx(25.0)
+
+    def test_a_channel_ending_in_a_load_adds_the_noise_of_the_load(self):
+        """50 lossless paths and 50 loads at 290 K put 100 equal noise powers
+        into the combiner: 50^2 / 100 = 25. With zero weight instead, 50."""
+        pads = array_equivalent_channel([0.0] * 50 + [-80.0] * 50, [0.0] * 50 + [80.0] * 50)
+        assert snr_gain_from_average(pads) == pytest.approx(25.0, rel=1e-3)
+        none = array_equivalent_channel([0.0] * 50 + [-math.inf] * 50, [0.0] * 100)
+        assert snr_gain_from_average(none) == pytest.approx(50.0)
+
+    @pytest.mark.parametrize("antenna_temp_k", [20.0, 60.0, 290.0, 600.0])
+    def test_pairings_at_other_antenna_temperatures(self, antenna_temp_k):
+        """Channel m puts g_m (T_ant + 290 (f_m - 1)) into the combiner. The
+        average channel gives that SNR at any antenna temperature, the
+        equivalent channel only at 290 K."""
+        w = np.outer(*[generate_taper_weights("taylor", 16, -30.0)] * 2).ravel()
+        g, f = 100.0 * w**2, np.full(w.size, lin(3.0))
+        noise = (g * (antenna_temp_k + 290.0 * (f - 1))).sum()
+        direct = np.sqrt(g).sum() ** 2 / noise
+
+        ch = array_equivalent_channel(10 * np.log10(g), 10 * np.log10(f))
+        t_avg = antenna_temp_k + 290.0 * (lin(ch["channel_nf_avg_db"]) - 1)
+        t_eq = antenna_temp_k + 290.0 * (lin(ch["channel_nf_eq_db"]) - 1)
+        assert w.size * ch["taper_efficiency"] / t_avg == pytest.approx(direct)
+        error_db = db(w.size / t_eq / direct)
+        quoted = {60.0: -0.72, 290.0: 0.0}  # docs/theory/receive-gain-noise.md
+        if antenna_temp_k in quoted:
+            assert error_db == pytest.approx(quoted[antenna_temp_k], abs=0.005)
+        else:
+            assert abs(error_db) > 0.4
 
     def test_random_arrays_through_a_receiver_and_adc(self):
         """Both pairings give the SNR computed from signal and noise powers,
@@ -229,6 +297,23 @@ class TestArrayEquivalentChannel:
                 first = (ch[f"channel_gain_{kind}_db"], ch[f"channel_nf_{kind}_db"])
                 f_sys = lin(friis_noise_figure([first, rx, adc])["total_nf_db"])
                 assert gain / f_sys == pytest.approx(direct)
+
+    def test_two_stage_network_gain(self):
+        """Holzman Eq. 9: LNA gain g, attenuators La, 2:1 combiners, line losses
+        Lb and a final combiner with power split c, written pair by pair."""
+        rng = np.random.default_rng(9)
+        m, g = 16, 100.0
+        loss_a, loss_b = 10 ** rng.uniform(0, 0.8, m), 10 ** rng.uniform(0, 0.2, m // 2)
+        c = rng.uniform(0.2, 1.0, m // 2)
+        c /= c.sum()
+        pairs = 1 / np.sqrt(loss_a[::2]) + 1 / np.sqrt(loss_a[1::2])
+        g_array = (np.sqrt(g * c / (2 * loss_b)) * pairs).sum() ** 2
+
+        # The same paths as channel gains relative to a uniform m:1 combiner
+        g_m = g * np.repeat(c / loss_b, 2) / 2 * m / loss_a
+        ch = array_equivalent_channel(10 * np.log10(g_m), [3.0] * m)
+        assert ch["array_gain_db"] == pytest.approx(db(g_array))
+        assert ch["channel_gain_eq_db"] == pytest.approx(db(g_array / m))
 
     def test_matches_simulated_voltages(self):
         """Two-stage network: LNA, attenuator, 2:1 combiner, lossy line, unequal
@@ -285,7 +370,7 @@ class TestArrayEquivalentChannel:
             ([20.0], [math.inf], "noise_figures_db"),
             ([math.nan], [3.0], "gains_db"),
             ([math.inf], [3.0], "gains_db"),
-            ([-math.inf, -math.inf], [3.0, 3.0], "off"),
+            ([-math.inf, -math.inf], [3.0, 3.0], "zero gain"),
             ([[20.0, 20.0]], [[3.0, 3.0]], "one-dimensional"),
         ],
     )

@@ -13,7 +13,8 @@ the same gain or loss can end up in both. This page says where each one goes.
 | Gain and noise of the element LNA, phase shifter and attenuator | `trm.rx_chain`, or `rx_stages` |
 | Dissipative loss of the beamformer | `feed_loss_db` with a `trm`. With your own `rx_stages`, a stage after the LNA and `feed_loss_db=0` |
 | The 1/N power split of the combiner | Nowhere. It is part of the combining gain |
-| Loss between the radiators and the amplifiers | `system_loss_db` |
+| Receive loss between the radiators and the LNA | First stage of `trm.rx_chain` or `rx_stages`, with gain -L dB and noise figure L dB |
+| Transmit loss between the amplifiers and the radiators | `system_loss_db` |
 | Shared receiver and ADC noise | Later `rx_stages` |
 | Sky and ground noise | `rx_noise_temp_k`, the antenna temperature |
 
@@ -30,13 +31,21 @@ $$
 `rx_noise_temp_k` is $T_{ant}$ alone. The receiver adds its own noise through
 the noise figure.
 
+A lossy part ahead of the LNA attenuates the signal and also radiates noise of
+its own. `system_loss_db` covers only the attenuation, which is the whole effect
+for an antenna at 290 K and too little for a colder one. With a 60 K antenna and
+an LNA noise figure of 1 dB, 2 dB of loss ahead of the LNA costs 4.1 dB of SNR as
+a stage and 2.0 dB in `system_loss_db`. A circulator or radome that both paths cross goes in
+both places, once each, with its one-way loss.
+
 ## One channel for the whole array
 
 A Friis cascade needs a two-port, and a receive array has $M$ inputs. The
 equivalent-channel method follows Holzman [1], who reduces an active receive
 array to a single two-port channel so that it can be cascaded with the receiver
-and ADC and used in the radar equation. The array gain and noise factor
-expressions, in terms of the individual channels, are due to Gatti et al. [2].
+and ADC and used in the radar equation. The array gain and noise factor below
+are Eqs. 4 and 5 of [1], rederived there from Gatti et al. [2] with the input
+power defined at each element.
 
 Channel $m$ has gain $g_m$ and noise factor $f_m$, in linear units, from the
 element to the input of a uniform $M$:1 combiner. The signals arrive in phase
@@ -77,15 +86,19 @@ $$
 $$
 
 The two descriptions are related by $g_{eq} = \eta_t\, \bar g$ and
-$f_{eq} = \bar f / \eta_t$. Each goes with one form of the antenna gain, and
-both give the same SNR:
+$f_{eq} = \bar f / \eta_t$. Each goes with one form of the antenna gain:
 
 | Antenna gain | Channel gain | Channel noise factor |
 |--------------|--------------|----------------------|
 | Tapered, $\eta_t D_{unif}$ (used here, `g_peak_db`) | $\bar g$ | $\bar f$ |
 | Uniform, $D_{unif}$ | $g_{eq}$ | $f_{eq}$ |
 
-With equal channels $\eta_t = 1$ and the rows are identical.
+Both rows give the same SNR in a radar equation whose noise is
+$k T_0 B f_{sys}$, which is an antenna at 290 K. This package enters the antenna
+temperature separately, and at other antenna temperatures only the first row is
+exact. At 60 K, with 3 dB channels and a -30 dB Taylor taper, the second row
+gives an SNR 0.72 dB lower. With equal channels $\eta_t = 1$ and the rows are
+identical.
 
 ## Computing it
 
