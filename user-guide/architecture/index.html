@@ -3369,12 +3369,8 @@
 </tbody>
 </table>
 <h3 id="geometry-types">Geometry Types<a class="headerlink" href="#geometry-types" title="Permanent link">&para;</a></h3>
-<p>Currently supported:</p>
-<ul>
-<li><code>"rectangular"</code> - Standard rectangular grid</li>
-<li><code>"circular"</code> - Circular aperture</li>
-<li><code>"triangular"</code> - Triangular lattice</li>
-</ul>
+<p><code>"rectangular"</code> is the only geometry the models support. <code>"circular"</code> and
+<code>"triangular"</code> raise an error when the config loads.</p>
 <h3 id="example">Example<a class="headerlink" href="#example" title="Permanent link">&para;</a></h3>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">array</span> <span class="o">=</span> <span class="n">ArrayConfig</span><span class="p">(</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>    <span class="n">geometry</span><span class="o">=</span><span class="s2">"rectangular"</span><span class="p">,</span>
@@ -3495,13 +3491,13 @@
 <td><code>n_tx_beams</code></td>
 <td>int</td>
 <td><code>1</code></td>
-<td>Number of TX beams</td>
+<td>Number of TX beams. Only 1 is modeled</td>
 </tr>
 <tr>
 <td><code>feed_loss_db</code></td>
 <td>float</td>
 <td><code>1.0</code></td>
-<td>Feed network (beamformer) loss (dB); see <a href="#feed-network-loss">Feed Network Loss</a></td>
+<td>One-way feed network (beamformer) loss (dB); see <a href="#feed-network-loss">Feed Network Loss</a></td>
 </tr>
 <tr>
 <td><code>feed_behind_amplifiers</code></td>
@@ -3554,17 +3550,26 @@ P_{DC} = \frac{P_{tx,total}}{\eta_{PA}}
 <td>Unchanged, because the feed is ahead of the PA</td>
 </tr>
 <tr>
-<td>Anything else</td>
-<td>Reduced by the full loss, once</td>
+<td>Anything else (a passive feed between the amplifiers and the radiators)</td>
+<td>Reduced on transmit by the loss, unless a <code>trm</code> has a <code>tx_chain</code>, and on receive by the loss and its noise</td>
 <td>Reduced by the full loss</td>
 </tr>
 </tbody>
 </table>
 <p>Behind a 25 dB LNA with a 3 dB noise figure, 3 dB of feed loss raises the noise
 figure by about 0.01 dB.</p>
-<p>Setting <code>rx_stages</code> yourself keeps the full charge, with or without a <code>trm</code>,
-because those stages may follow a passive feed or continue past it into a shared
-receiver. Set <code>feed_behind_amplifiers=True</code> only if every stage sits ahead of
+<p>A radar crosses a passive feed twice. The transmit pass is in <code>system_loss_db</code> in
+the metrics. The receive pass is in <code>noise_temp_system_k</code>, as
+<span class="arithmatex">\(T_{ant} + 290 (L F - 1)\)</span> with <span class="arithmatex">\(L\)</span> the feed loss and <span class="arithmatex">\(F\)</span> the receiver noise factor.
+With a 290 K antenna, 1 dB of feed loss costs 2 dB of SNR. With a 60 K antenna and
+a 3 dB noise figure it costs 2.55 dB. The comms model has the feed on the transmit
+side only, because the far-end receiver has its own antenna.</p>
+<p>A <code>trm</code> with a <code>tx_chain</code> puts the feed ahead of the PAs. If it has no <code>rx_chain</code>,
+or you set <code>rx_stages</code> yourself, a radar is charged for the receive pass only. The
+comms model still takes the feed loss from EIRP in that case.</p>
+<p>Setting <code>rx_stages</code> yourself keeps the feed passive on receive, with or without a
+<code>trm</code>, because those stages may follow a passive feed or continue past it into a
+shared receiver. Set <code>feed_behind_amplifiers=True</code> only if every stage sits ahead of
 the feed. If the chain continues past the feed, put the feed in <code>rx_stages</code>
 where it belongs and set <code>feed_loss_db=0</code>.</p>
 <p>A loss between the amplifiers and the radiators, such as a circulator, affects

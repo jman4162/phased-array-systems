@@ -3154,10 +3154,10 @@ SNR = \frac{P_t G^2 \lambda^2 \sigma}{(4\pi)^3 R^4 k T_s B_n L_s}
 </span><span id="__span-0-34"><a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Required SNR: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'snr_required_db'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> dB"</span><span class="p">)</span>
 </span><span id="__span-0-35"><a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"SNR Margin: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'snr_margin_db'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> dB"</span><span class="p">)</span>
 </span></code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Single-Pulse SNR: 13.8 dB
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>Integrated SNR: 23.8 dB
+<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Single-Pulse SNR: 12.8 dB
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>Integrated SNR: 22.8 dB
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Required SNR: 21.1 dB
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>SNR Margin: 2.7 dB
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>SNR Margin: 1.7 dB
 </span></code></pre></div>
 <p>Target cross-section is given in dBsm, so a 1 m^2 target is <code>0.0</code> and a 2 m^2
 target is <code>3.0</code>. There is no pulse-width field: set <code>bandwidth_hz</code> directly,
@@ -3299,12 +3299,17 @@ SNR_{integrated} \approx \sqrt{N} \cdot SNR_{single}
 </span></code></pre></div>
 <h2 id="detection-range-calculation">Detection Range Calculation<a class="headerlink" href="#detection-range-calculation" title="Permanent link">&para;</a></h2>
 <p>Solve for range at which SNR equals required SNR:</p>
-<p>Every evaluated case already carries it, scaled from the SNR margin by the
-fourth-power range law:</p>
+<p>Every evaluated case already carries it:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">metrics</span> <span class="o">=</span> <span class="n">evaluate_case</span><span class="p">(</span><span class="n">arch</span><span class="p">,</span> <span class="n">scenario</span><span class="p">)</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Detection range: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'detection_range_m'</span><span class="p">]</span><span class="o">/</span><span class="mi">1000</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> km"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>To solve from radar parameters without building an <code>Architecture</code>:</p>
+<p>It is the nearest range at which <code>snr_margin_db</code> reaches zero, with rain and
+atmospheric loss recomputed along the way, so it does not depend on the <code>range_m</code>
+you evaluate at. With clutter it is an estimate: the margin at <code>range_m</code> is scaled by the
+fourth-power law, which clutter does not follow, so evaluate near the range of
+interest. It is 0 for a target that the MTI canceller removes.</p>
+<p>To solve from radar parameters without building an <code>Architecture</code>, and without
+rain or atmospheric loss:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">phased_array_systems.models.radar.equation</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_detection_range</span>
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
 </span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">max_range_m</span> <span class="o">=</span> <span class="n">compute_detection_range</span><span class="p">(</span>
@@ -3348,11 +3353,11 @@ fourth-power range law:</p>
 </span><span id="__span-8-25"><a id="__codelineno-8-25" name="__codelineno-8-25" href="#__codelineno-8-25"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"SNR Margin at 200 km: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'snr_margin_db'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> dB"</span><span class="p">)</span>
 </span><span id="__span-8-26"><a id="__codelineno-8-26" name="__codelineno-8-26" href="#__codelineno-8-26"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Detection range: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'detection_range_m'</span><span class="p">]</span><span class="o">/</span><span class="mi">1000</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> km"</span><span class="p">)</span>
 </span></code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>SNR Margin at 200 km: -0.5 dB
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>Detection range: 194.3 km
+<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>SNR Margin at 200 km: -1.5 dB
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>Detection range: 183.4 km
 </span></code></pre></div>
-<p>Half a dB short at the stated range, which the detection range restates as
-194 km rather than 200 km.</p>
+<p>1.5 dB short at the stated range, which the detection range restates as
+183 km rather than 200 km.</p>
 <h2 id="example-tracking-radar">Example: Tracking Radar<a class="headerlink" href="#example-tracking-radar" title="Permanent link">&para;</a></h2>
 <p>Setting <code>target_accel_max_ms2</code> turns on the track-accuracy metrics: the
 measurement errors that the detection SNR buys, and the steady-state filter
@@ -3392,10 +3397,10 @@ performance that follows from them and the revisit rate. See
 </span><span id="__span-10-32"><a id="__codelineno-10-32" name="__codelineno-10-32" href="#__codelineno-10-32"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"sigma_crossrng: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'sigma_crossrange_az_m'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> m"</span><span class="p">)</span>
 </span><span id="__span-10-33"><a id="__codelineno-10-33" name="__codelineno-10-33" href="#__codelineno-10-33"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"track position: </span><span class="si">{</span><span class="n">metrics</span><span class="p">[</span><span class="s1">'track_pos_rms_crossrange_m'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> m"</span><span class="p">)</span>
 </span></code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>SNR:            25.0 dB
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>sigma_range:    0.60 m
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>sigma_crossrng: 34.2 m
-</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>track position: 29.7 m
+<div class="language-text highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>SNR:            24.0 dB
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>sigma_range:    0.67 m
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>sigma_crossrng: 38.4 m
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>track position: 32.9 m
 </span></code></pre></div>
 <p>Cross-range error is 57x the range error here, and only a larger aperture
 reduces it. <code>monopulse_snr_ok</code> reports whether the case sits above the 13 dB

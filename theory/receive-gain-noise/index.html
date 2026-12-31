@@ -2827,8 +2827,12 @@ the same gain or loss can end up in both. This page says where each one goes.</p
 <td><code>trm.rx_chain</code>, or <code>rx_stages</code></td>
 </tr>
 <tr>
-<td>Dissipative loss of the beamformer</td>
+<td>Dissipative loss of a beamformer behind the LNA</td>
 <td><code>feed_loss_db</code> with a <code>trm</code>. With your own <code>rx_stages</code>, a stage after the LNA and <code>feed_loss_db=0</code></td>
+</tr>
+<tr>
+<td>Dissipative loss of a passive feed, with no amplifier at the elements</td>
+<td><code>feed_loss_db</code>, one way. <code>RadarModel</code> charges it on transmit and on receive</td>
 </tr>
 <tr>
 <td>The 1/N power split of the combiner</td>
@@ -3046,7 +3050,7 @@ them ahead of it, a difference of 2.0 dB.</p>
 </tr>
 <tr>
 <td>The same 3 dB in <code>feed_loss_db</code>, with your own <code>rx_stages</code></td>
-<td>-3.0 dB</td>
+<td>-6.0 dB, as for a passive feed crossed twice</td>
 </tr>
 <tr>
 <td>The 256:1 split entered as 24.1 dB of loss</td>
