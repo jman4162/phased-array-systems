@@ -563,7 +563,11 @@ class RFStage:
 
     @property
     def op1db_dbm(self) -> float:
-        """Output P1dB."""
+        """Input P1dB plus gain: the uncompressed output level at the 1 dB point.
+
+        The delivered output is 1 dB lower. ``compression_check`` compares this
+        with uncompressed levels.
+        """
         return self.p1db_dbm + self.gain_db
 
 

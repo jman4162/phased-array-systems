@@ -87,7 +87,8 @@ def apply_technology_defaults(trm: TRModuleConfig) -> TRModuleConfig:
     For a TRM with ``technology`` set, components still carrying their
     field defaults get catalog midpoints: an ``lna``'s noise figure and
     IIP3, and a ``pa``'s P1dB (from the catalog's saturated power class —
-    an optimistic upper bound, documented in the catalog). A value the
+    an optimistic upper bound, documented in the catalog). The catalog gives
+    output power, so it is referred to the PA input through the gain. A value the
     user set explicitly (pydantic ``model_fields_set``) is never touched.
     Returns a new TRModuleConfig; the input is not mutated.
     """
@@ -106,7 +107,8 @@ def apply_technology_defaults(trm: TRModuleConfig) -> TRModuleConfig:
             if "iip3_dbm" not in explicit and "lna_iip3_dbm" in defaults:
                 updates["iip3_dbm"] = defaults["lna_iip3_dbm"]
         if component.name == "pa" and "p1db_dbm" not in explicit and "pa_p1db_dbm" in defaults:
-            updates["p1db_dbm"] = defaults["pa_p1db_dbm"]
+            # OP1dB = IP1dB + gain - 1
+            updates["p1db_dbm"] = defaults["pa_p1db_dbm"] - component.gain_db + 1.0
         return component.model_copy(update=updates) if updates else component
 
     return trm.model_copy(

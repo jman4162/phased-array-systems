@@ -104,9 +104,24 @@ class TestTRMHook:
         assert lna.noise_figure_db == pytest.approx(defaults["lna_nf_db"])
         assert lna.iip3_dbm == pytest.approx(defaults["lna_iip3_dbm"])
         pa = arch.trm.tx_chain[0]
-        assert pa.p1db_dbm == pytest.approx(defaults["pa_p1db_dbm"])
+        # The catalog states output power. TRComponent.p1db_dbm is an input level,
+        # lower by the 13 dB gain less the 1 dB lost at compression.
+        assert pa.p1db_dbm == pytest.approx(defaults["pa_p1db_dbm"] - 13.0 + 1.0)
+        assert arch.rf.pa_op1db_dbm_per_elem == pytest.approx(defaults["pa_p1db_dbm"])
         # And the derived RF chain picks up the catalog NF via Friis
         assert arch.rf.noise_figure_db == pytest.approx(defaults["lna_nf_db"], abs=0.5)
+
+    @pytest.mark.parametrize("pa_gain_db", [10.0, 20.0, 30.0])
+    def test_pa_output_p1db_does_not_depend_on_its_gain(self, pa_gain_db):
+        arch = Architecture(
+            array=ArrayConfig(nx=8, ny=8),
+            rf=RFChainConfig(tx_power_w_per_elem=30.0),
+            trm=TRModuleConfig(
+                technology="gan",
+                tx_chain=[TRComponent(name="pa", gain_db=pa_gain_db, noise_figure_db=8.0)],
+            ),
+        )
+        assert arch.rf.pa_op1db_dbm_per_elem == pytest.approx(45.0)
 
     def test_explicit_component_values_win(self):
         arch = Architecture(

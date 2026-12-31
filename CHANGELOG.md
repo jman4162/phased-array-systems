@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were counted by the caller and again by `digital_beamformer_data_rate`.
   `bf_data_rate_gbps` and `tx_bf_data_rate_gbps` are now half their earlier values:
   64 channels at 25 MS/s and 12 bits need 48 Gbps with overhead, not 96.
+- **A PA filled in from the technology catalog almost never compressed**
+  (`models/rf/trm.py`). The catalog's output power was stored as an input P1dB, so a
+  45 dBm GaN PA with 20 dB of gain had an output P1dB of 64 dBm. It is now referred
+  to the input through the gain. `CommsLinkModel` also applied 1 dB of compression
+  when the commanded power equaled `pa_op1db_dbm_per_elem`, although OP1dB is the
+  output after that loss; there it now applies 0.68 dB. **Results change** for `trm`
+  architectures with a `technology` and a `pa` without its own `p1db_dbm` (EIRP
+  falls 0.62 dB for that GaN PA at 30 W per element), and for any comms case with
+  `pa_op1db_dbm_per_elem` set (EIRP rises by up to 1 dB, for a PA far into
+  compression).
 - **`system_noise_temperature` mixed two reference planes** (`models/rf/cascade.py`).
   The antenna and receiver terms were referred to the receiver input and the line
   term to the antenna. All three are now referred to the antenna terminals,

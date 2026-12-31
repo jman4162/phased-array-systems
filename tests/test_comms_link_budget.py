@@ -408,12 +408,15 @@ class TestNonlinearLink:
         assert m0["link_margin_db"] - m3["link_margin_db"] == pytest.approx(3.0)
 
     def test_pa_compression_at_p1db_costs_1db(self, arch):
-        """Element drive (30 dBm) exactly at the PA's OP1dB: Rapp gives
-        exactly 1 dB of compression."""
+        """OP1dB is the output after compression. A PA asked for 30 dBm that
+        delivers 29 dBm is at its 29 dBm OP1dB, with exactly 1 dB lost."""
         model = CommsLinkModel()
-        arch.rf.pa_op1db_dbm_per_elem = 30.0
-        m = model.evaluate(arch, self._scenario(), {"g_peak_db": 25.0})
+        ctx = {"g_peak_db": 25.0}
+        linear = model.evaluate(arch, self._scenario(), ctx)
+        arch.rf.pa_op1db_dbm_per_elem = 29.0
+        m = model.evaluate(arch, self._scenario(), ctx)
         assert m["pa_compression_db"] == pytest.approx(1.0, abs=1e-9)
+        assert linear["eirp_dbw"] - m["eirp_dbw"] == pytest.approx(1.0, abs=1e-9)
 
     def test_backed_off_pa_barely_compresses(self, arch):
         model = CommsLinkModel()
