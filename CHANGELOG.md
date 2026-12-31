@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A radar was charged once for a passive feed it crosses twice**
+  (`models/radar/equation.py`). `feed_loss_db` is now a one-way loss. The transmit
+  pass stays in `system_loss_db`, and the receive pass enters the system temperature
+  with its own noise, T_sys = T_ant + 290 (L F - 1). **Radar results change** for
+  every architecture without a `trm`, or with its own `rx_stages`, and
+  `feed_loss_db > 0`, which includes the 1 dB default: at the default, SNR falls by
+  1 dB with a 290 K antenna and by 1.55 dB at 60 K with a 3 dB noise figure.
+  `noise_temp_system_k` rises with it. Set `feed_loss_db=0` if the feed is already a
+  stage in `rx_stages`. T/R module arrays with the feed behind the amplifiers, and
+  the comms model, are unchanged.
 - **`system_noise_temperature` mixed two reference planes** (`models/rf/cascade.py`).
   The antenna and receiver terms were referred to the receiver input and the line
   term to the antenna. All three are now referred to the antenna terminals,

@@ -27,6 +27,7 @@ from phased_array_systems.models.radar.propagation import (
 from phased_array_systems.models.radar.propagation import (
     grazing_angle_deg as compute_grazing_angle,
 )
+from phased_array_systems.models.rf.cascade import system_noise_temperature
 from phased_array_systems.scenarios import RadarDetectionScenario
 from phased_array_systems.types import MetricsDict
 
@@ -64,8 +65,11 @@ class RadarModel:
         λ = Wavelength (m)
         σ = Target radar cross section (m^2)
         R = Range to target (m)
-        L_sys = System losses
-        N = Noise power = k*T_sys*B, T_sys = T_ant + 290*(F - 1)
+        L_sys = System losses: system_loss_db, plus the one-way transmit loss
+            of a passive feed
+        N = Noise power = k*T_sys*B, T_sys = T_ant + 290*(L_feed*F - 1) at the
+            antenna terminals, where L_feed is the one-way receive loss of a
+            passive feed (1 if there is none)
 
     Attributes:
         name: Model block name for identification
@@ -104,6 +108,12 @@ class RadarModel:
                 - target_rcs_m2: Target RCS (m^2)
                 - range_m: Target range (m)
                 - noise_power_dbw: Noise power (dBW)
+                - noise_temp_system_k: System noise temperature at the antenna
+                  terminals (K), including a passive feed
+                - noise_figure_used_db: Receiver noise figure (dB), without a
+                  passive feed
+                - system_loss_db: Losses taken from the signal (dB), including
+                  the transmit loss of a passive feed
                 - snr_single_pulse_db: Single-pulse SNR (dB)
                 - integration_gain_db: Integration gain (dB)
                 - snr_integrated_db: Integrated SNR (dB)
@@ -166,8 +176,10 @@ class RadarModel:
         # Range resolution
         range_resolution_m = scenario.range_resolution_m
 
-        # System losses. A feed network already counted in the RX cascade (it
-        # sits behind the element amplifiers) must not be charged again.
+        # System losses. A passive feed is crossed on transmit, charged here, and
+        # again on receive, charged in the system temperature below. A feed
+        # already counted in the RX cascade (it sits behind the element
+        # amplifiers) must not be charged again.
         feed_loss_db = 0.0 if context.get("feed_loss_in_cascade") else arch.rf.feed_loss_db
         system_loss_db = feed_loss_db + arch.rf.system_loss_db
 
@@ -214,13 +226,14 @@ class RadarModel:
         propagation_loss_db = atmos_loss + rain_loss
 
         # Noise convention: rx_noise_temp_k is the ANTENNA temperature.
-        # T_sys = T_ant + T0*(F-1), N = k*T_sys*B. Cascaded NF from context
-        # (RF cascade model) wins over the flat arch.rf value, matching the
-        # comms link budget.
+        # T_sys = T_ant + T0*(L_feed*F - 1) at the antenna terminals, where g_ant_db
+        # is defined, and N = k*T_sys*B. Cascaded NF from context (RF cascade
+        # model) wins over the flat arch.rf value, matching the comms link budget.
         nf_raw = context.get("cascade_nf_db", arch.rf.noise_figure_db)
         nf_db = float(nf_raw) if isinstance(nf_raw, (int, float)) else arch.rf.noise_figure_db
-        noise_factor = 10.0 ** (nf_db / 10.0)
-        t_sys_k = scenario.rx_noise_temp_k + 290.0 * (noise_factor - 1.0)
+        t_sys_k = system_noise_temperature(
+            scenario.rx_noise_temp_k, nf_db, line_loss_db=feed_loss_db
+        )["system_temp_k"]
         noise_power_dbw = W_TO_DBW(K_B * t_sys_k * scenario.bandwidth_hz)
 
         # Radar equation constant: (4π)^3 in dB

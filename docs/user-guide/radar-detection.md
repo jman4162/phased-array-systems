@@ -73,10 +73,10 @@ print(f"SNR Margin: {metrics['snr_margin_db']:.1f} dB")
 ```
 
 ```
-Single-Pulse SNR: 13.8 dB
-Integrated SNR: 23.8 dB
+Single-Pulse SNR: 12.8 dB
+Integrated SNR: 22.8 dB
 Required SNR: 21.1 dB
-SNR Margin: 2.7 dB
+SNR Margin: 1.7 dB
 ```
 
 Target cross-section is given in dBsm, so a 1 m^2 target is `0.0` and a 2 m^2
@@ -247,12 +247,12 @@ print(f"Detection range: {metrics['detection_range_m']/1000:.1f} km")
 ```
 
 ```
-SNR Margin at 200 km: -0.5 dB
-Detection range: 194.3 km
+SNR Margin at 200 km: -1.5 dB
+Detection range: 183.4 km
 ```
 
-Half a dB short at the stated range, which the detection range restates as
-194 km rather than 200 km.
+1.5 dB short at the stated range, which the detection range restates as
+183 km rather than 200 km.
 
 ## Example: Tracking Radar
 
@@ -298,10 +298,10 @@ print(f"track position: {metrics['track_pos_rms_crossrange_m']:.1f} m")
 ```
 
 ```
-SNR:            25.0 dB
-sigma_range:    0.60 m
-sigma_crossrng: 34.2 m
-track position: 29.7 m
+SNR:            24.0 dB
+sigma_range:    0.67 m
+sigma_crossrng: 38.4 m
+track position: 32.9 m
 ```
 
 Cross-range error is 57x the range error here, and only a larger aperture

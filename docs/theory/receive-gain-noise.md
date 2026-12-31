@@ -11,7 +11,8 @@ the same gain or loss can end up in both. This page says where each one goes.
 | Combining gain of the elements | Antenna gain. `g_peak_db` includes it |
 | Taper loss | Antenna gain. `taper_type` sets it, and `g_peak_db` includes it |
 | Gain and noise of the element LNA, phase shifter and attenuator | `trm.rx_chain`, or `rx_stages` |
-| Dissipative loss of the beamformer | `feed_loss_db` with a `trm`. With your own `rx_stages`, a stage after the LNA and `feed_loss_db=0` |
+| Dissipative loss of a beamformer behind the LNA | `feed_loss_db` with a `trm`. With your own `rx_stages`, a stage after the LNA and `feed_loss_db=0` |
+| Dissipative loss of a passive feed, with no amplifier at the elements | `feed_loss_db`, one way. `RadarModel` charges it on transmit and on receive |
 | The 1/N power split of the combiner | Nowhere. It is part of the combining gain |
 | Receive loss between the radiators and the LNA | First stage of `trm.rx_chain` or `rx_stages`, with gain -L dB and noise figure L dB |
 | Transmit loss between the amplifiers and the radiators | `system_loss_db` |
@@ -189,7 +190,7 @@ Measured with `evaluate_case` on a 16x16 array with a 25 dB, 3 dB NF LNA:
 | Entry | Effect on SNR |
 |-------|---------------|
 | 3 dB beamformer loss as a stage after the LNA, ahead of a 10 dB NF receiver | -0.07 dB, the correct result |
-| The same 3 dB in `feed_loss_db`, with your own `rx_stages` | -3.0 dB |
+| The same 3 dB in `feed_loss_db`, with your own `rx_stages` | -6.0 dB, as for a passive feed crossed twice |
 | The 256:1 split entered as 24.1 dB of loss | -7.0 dB |
 | $T_{sys}$ entered as `rx_noise_temp_k` (60 K sky, no receiver stage) | -2.6 dB |
 | The array noise figure of -21 dB entered as a stage | Rejected. It would add 24 dB |

@@ -171,8 +171,8 @@ class RFChainConfig(BaseModel):
         pa_efficiency: Power amplifier efficiency (0-1)
         noise_figure_db: Receiver noise figure (dB)
         n_tx_beams: Number of simultaneous transmit beams
-        feed_loss_db: Feed network (beamformer) loss (dB). What it costs depends
-            on ``feed_behind_amplifiers``
+        feed_loss_db: One-way feed network (beamformer) loss (dB). What it costs
+            depends on ``feed_behind_amplifiers``
         feed_behind_amplifiers: Whether the feed network sits behind the element
             amplifiers. None decides from the T/R module description
         system_loss_db: Additional system losses (dB)
@@ -185,13 +185,14 @@ class RFChainConfig(BaseModel):
     pa_efficiency: float = Field(default=0.3, gt=0, le=1, description="PA efficiency (0-1)")
     noise_figure_db: float = Field(default=3.0, ge=0, description="Noise figure (dB)")
     n_tx_beams: int = Field(default=1, ge=1, description="Number of TX beams")
-    feed_loss_db: float = Field(default=1.0, ge=0, description="Feed network loss (dB)")
+    feed_loss_db: float = Field(default=1.0, ge=0, description="One-way feed network loss (dB)")
     feed_behind_amplifiers: bool | None = Field(
         default=None,
         description=(
             "True: the feed network follows every rx_stages entry on receive and "
             "precedes the PA on transmit, so its loss enters the RX cascade as a last "
-            "stage and leaves radiated power alone. False: its loss is charged in full. "
+            "stage and leaves radiated power alone. False: the feed is passive, so its "
+            "loss reduces radiated power and, for radar, the echo too, with its noise. "
             "None: True when rx_stages comes from trm.rx_chain, otherwise False."
         ),
     )
