@@ -102,6 +102,28 @@ class TestDefaultArchitectureBuilder:
         assert arch.cooling is not None
         assert arch.cooling.cooling_class == "liquid_cold_plate"
 
+    def test_a_table_can_mix_rows_with_and_without_a_module(self):
+        """pandas fills the cells a row does not have with NaN."""
+        plain = {"array.nx": 8, "array.ny": 8, "rf.tx_power_w_per_elem": 1.0}
+        module = {
+            **plain,
+            "trm.technology": "gan",
+            "trm.rx_chain": [{"name": "lna", "gain_db": 25.0}],
+            "cooling.cooling_class": "forced_air",
+        }
+        cases = pd.DataFrame([{"case_id": "a", **module}, {"case_id": "b", **plain}])
+        scenario = CommsLinkScenario(
+            freq_hz=10e9, bandwidth_hz=10e6, range_m=100e3, required_snr_db=10.0
+        )
+        results = run_batch_simple(cases, scenario).set_index("case_id")
+        assert results["snr_rx_db"].notna().all()
+
+        alone = run_batch_simple(pd.DataFrame([{"case_id": "b", **plain}]), scenario)
+        assert results.loc["b", "snr_rx_db"] == alone.loc[0, "snr_rx_db"]
+        built = default_architecture_builder(cases.iloc[1].to_dict())
+        assert built.trm is None
+        assert built.cooling is None
+
     def test_doe_over_technology(self):
         """A DOE sweeping trm.technology must change the receiver noise figure."""
         doe = generate_doe_from_dict(

@@ -195,9 +195,9 @@ metrics = evaluate_case(arch, scenario)
 print(f"Detection range: {metrics['detection_range_m']/1000:.1f} km")
 ```
 
-It is the range at which `snr_margin_db` reaches zero, with rain and atmospheric
-loss recomputed along the way, so it does not depend on the `range_m` you evaluate
-at. With clutter it is an estimate: the margin at `range_m` is scaled by the
+It is the nearest range at which `snr_margin_db` reaches zero, with rain and
+atmospheric loss recomputed along the way, so it does not depend on the `range_m`
+you evaluate at. With clutter it is an estimate: the margin at `range_m` is scaled by the
 fourth-power law, which clutter does not follow, so evaluate near the range of
 interest. It is 0 for a target that the MTI canceller removes.
 

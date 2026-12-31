@@ -13,9 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`models/radar/equation.py`). `feed_loss_db` is now a one-way loss. The transmit
   pass stays in `system_loss_db`, and the receive pass enters the system temperature
   with its own noise, T_sys = T_ant + 290 (L F - 1). **Radar results change** for
-  every architecture without a `trm`, or with its own `rx_stages`, and
-  `feed_loss_db > 0`, which includes the 1 dB default: at the default, SNR falls by
-  1 dB with a 290 K antenna and by 1.55 dB at 60 K with a 3 dB noise figure.
+  every architecture with `feed_loss_db > 0`, which includes the 1 dB default, that
+  has no `trm`, or has its own `rx_stages`. At the default, SNR falls by
+  1 dB with a 290 K antenna and by 1.55 dB at 60 K with a 3 dB noise figure. A
+  `trm` with a `tx_chain`, and no `rx_chain` or with your own `rx_stages`, is charged
+  for the receive pass alone, because its feed drives the PAs; at 290 K its SNR is
+  unchanged.
   `noise_temp_system_k` rises with it. Set `feed_loss_db=0` if the feed is already a
   stage in `rx_stages`. T/R module arrays with the feed behind the amplifiers, and
   the comms model, are unchanged.
@@ -45,11 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`detection_range_m` ignored that weather loss depends on range, and read 0 below
   a -40 dB margin** (`models/radar/equation.py`). It scaled the margin by R^4 alone,
   so the answer depended on the range evaluated: at 10 GHz in 25 mm/h rain one radar
-  read 11.5, 7.1 or 0 km from 20, 50 or 100 km. It is now solved with the loss at each
-  range, and reads 14.4 km from all three. **Results change** with
-  `include_atmos_loss` or `rain_rate_mm_hr` set and no clutter, and wherever the
-  margin was below -40 dB. With clutter the R^4 scaling stays, as an estimate. A
-  target in the MTI null still reads 0.
+  read 11.5, 7.1 or 0 km from 20, 50 or 100 km. It is now the nearest range where the
+  margin is zero with the loss at that range, and reads 14.4 km from all three.
+  **Results change** with `include_atmos_loss` or `rain_rate_mm_hr` set and no
+  clutter, and wherever the margin was below -40 dB. With clutter the R^4 scaling
+  stays, as an estimate. A target in the MTI null still reads 0.
 - **`pyarrow` was not a declared dependency** (`pyproject.toml`). `pasys doe` writes
   Parquet by default and failed without it after a plain install.
 - **DOE and Pareto runs dropped `trm.*` and `cooling.*` columns**

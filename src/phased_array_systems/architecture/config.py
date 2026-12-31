@@ -200,7 +200,8 @@ class RFChainConfig(BaseModel):
             "precedes the PA on transmit, so its loss enters the RX cascade as a last "
             "stage and leaves radiated power alone. False: the feed is passive, so its "
             "loss reduces radiated power and, for radar, the echo too, with its noise. "
-            "None: True when rx_stages comes from trm.rx_chain, otherwise False."
+            "None: True when rx_stages comes from trm.rx_chain, otherwise False, "
+            "except that for radar a trm.tx_chain still puts the feed ahead of the PAs."
         ),
     )
     system_loss_db: float = Field(default=0.0, ge=0, description="Additional system losses (dB)")
@@ -553,6 +554,18 @@ class Architecture(BaseModel):
         from phased_array_systems.models.rf.trm import chain_to_stages
 
         return self.rf.rx_stages == chain_to_stages(self.trm.rx_chain)
+
+    @property
+    def feed_drives_element_pas(self) -> bool:
+        """Whether the feed network precedes the element PAs on transmit.
+
+        True for a module with a ``tx_chain`` even when its receive chain is not
+        described, or your own ``rx_stages`` replace it. The explicit
+        ``rf.feed_behind_amplifiers`` wins.
+        """
+        if self.rf.feed_behind_amplifiers is not None:
+            return self.rf.feed_behind_amplifiers
+        return self.feed_behind_amplifiers or bool(self.trm and self.trm.tx_chain)
 
     @property
     def n_elements(self) -> int:

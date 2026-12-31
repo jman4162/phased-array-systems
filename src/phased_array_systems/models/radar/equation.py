@@ -82,37 +82,58 @@ def _propagation_losses(
     return grazing_angle, atmos_loss, rain_loss
 
 
+# Fastest growth of propagation loss at any range, relative to the first metre. Gas
+# loss never exceeds 1. Rain reaches 1.9 near 15 km, where the ITU-R P.530 path
+# factor changes quickest.
+_MAX_LOSS_GROWTH = 2.5
+
+
 def _zero_margin_range_m(
     scenario: RadarDetectionScenario, snr_margin_db: float, propagation_loss_db: float
 ) -> float:
-    """Range at which a noise-limited margin reaches zero (m).
+    """Nearest range at which a noise-limited margin reaches zero (m).
 
-    The margin falls as 40 log10(R) and by the growth of the propagation loss.
-    Without propagation loss that is the fourth-root law, in closed form.
+    The margin is 40 log10(R_free / R) less the propagation loss at R, where
+    R_free is the range without that loss. Modeled gas loss can fall at long
+    range, because the computed grazing angle rises there, so the margin may
+    cross zero more than once. The search starts from R_free and not from
+    scenario.range_m, so the answer does not depend on where the case is
+    evaluated. It works in log10(R) because the loss can reach thousands of dB.
+
+    The growth of the loss is bounded (_MAX_LOSS_GROWTH), so the margin in hand
+    sets how far the search can move without passing a crossing. Steps stop
+    shrinking at 0.05% in range, so a dip that only just reaches zero, by a few
+    hundredths of a dB, can still be passed.
     """
-    estimate_m = float(scenario.range_m * 10.0 ** (snr_margin_db / 40.0))
+    farthest = math.log10(scenario.range_m) + (snr_margin_db + propagation_loss_db) / 40.0
     if propagation_loss_db == 0.0:
-        return estimate_m
+        return float(10.0**farthest)
+
+    def loss_db(log_range: float) -> float:
+        _, atmos_loss, rain_loss = _propagation_losses(scenario, 10.0**log_range)
+        return atmos_loss + rain_loss
 
     def margin_db(log_range: float) -> float:
-        _, atmos_loss, rain_loss = _propagation_losses(scenario, 10.0**log_range)
-        spreading_db = 40.0 * (log_range - math.log10(scenario.range_m))
-        extra_loss_db = atmos_loss + rain_loss - propagation_loss_db
-        return float(snr_margin_db - spreading_db - extra_loss_db)
+        return 40.0 * (farthest - log_range) - loss_db(log_range)
 
-    # The answer lies between the scenario range and the fourth-root estimate as
-    # long as loss grows with range. Two model details can break that by a
-    # little (the rain path factor beyond 60 km, and the grazing angle changing
-    # formula at 50 km), so widen until the ends bracket it. The spreading term
-    # guarantees that they will.
-    low, high = sorted((math.log10(scenario.range_m), math.log10(estimate_m)))
-    while margin_db(low) < 0.0:
-        low -= 0.1
-    while margin_db(high) > 0.0:
-        high += 0.1
-    if low == high:
-        return estimate_m
-    return float(10.0 ** brentq(margin_db, low, high, xtol=1e-12))
+    min_step, max_step = 0.0002, 0.05
+    loss_db_per_m = loss_db(0.0)
+    # Loss averaged over the path is never above its first-metre rate. Start where
+    # that rate would still leave margin.
+    low = farthest
+    while 40.0 * (farthest - low) <= loss_db_per_m * 10.0**low:
+        low -= max_step
+    # Walk outward to the first crossing. There is one by R_free, where all of
+    # the margin is gone and only the loss is left.
+    margin = margin_db(low)
+    while True:
+        growth_db_per_m = _MAX_LOSS_GROWTH * loss_db_per_m
+        steepest = 40.0 + math.log(10.0) * growth_db_per_m * 10.0 ** (low + max_step)
+        high = min(low + min(max(margin / steepest, min_step), max_step), farthest)
+        margin = margin_db(high)
+        if margin <= 0.0 or high >= farthest:
+            return float(10.0 ** brentq(margin_db, low, high, xtol=1e-12))
+        low = high
 
 
 class RadarModel:
@@ -245,9 +266,11 @@ class RadarModel:
         # System losses. A passive feed is crossed on transmit, charged here, and
         # again on receive, charged in the system temperature below. A feed
         # already counted in the RX cascade (it sits behind the element
-        # amplifiers) must not be charged again.
+        # amplifiers) must not be charged again, and one that drives the element
+        # PAs takes nothing from the power they radiate.
         feed_loss_db = 0.0 if context.get("feed_loss_in_cascade") else arch.rf.feed_loss_db
-        system_loss_db = feed_loss_db + arch.rf.system_loss_db
+        tx_feed_loss_db = 0.0 if arch.feed_drives_element_pas else feed_loss_db
+        system_loss_db = tx_feed_loss_db + arch.rf.system_loss_db
 
         # Target RCS
         rcs_dbsm = scenario.target_rcs_dbsm
