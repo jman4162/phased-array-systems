@@ -175,9 +175,16 @@ receiver. Set `feed_behind_amplifiers=True` only if every stage sits ahead of
 the feed. If the chain continues past the feed, put the feed in `rx_stages`
 where it belongs and set `feed_loss_db=0`.
 
-Put losses between the amplifiers and the radiators, such as a circulator, in
-`system_loss_db`. Do not list the feed in `rx_chain` or `rx_stages` and in
-`feed_loss_db` as well.
+A loss between the amplifiers and the radiators, such as a circulator, affects
+both paths. Put its transmit loss in `system_loss_db`, and make its receive loss
+the first entry of `rx_chain` or `rx_stages`, with gain -L dB and noise figure
+L dB. `system_loss_db` attenuates the signal but adds no noise, which reads
+optimistic for an antenna colder than 290 K. Do not list the feed in `rx_chain`
+or `rx_stages` and in `feed_loss_db` as well.
+
+`rx_stages` describes one element channel, so leave out the combining gain of the
+array. A stage with a negative noise figure is rejected. See
+[Receive Gain and Noise Figure](../theory/receive-gain-noise.md).
 
 ## CostConfig
 

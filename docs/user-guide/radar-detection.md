@@ -28,7 +28,7 @@ Where:
 - $\sigma$ = Target radar cross section (m²)
 - $R$ = Target range (m)
 - $k$ = Boltzmann constant
-- $T_s$ = System noise temperature (K)
+- $T_s$ = System noise temperature (K), from `rx_noise_temp_k` (antenna) and the noise figure
 - $B_n$ = Noise bandwidth (Hz)
 - $L_s$ = System losses (linear)
 
@@ -103,11 +103,9 @@ The required SNR depends on:
 - False alarm probability (Pfa)
 - Target fluctuation model (Swerling)
 
-For Swerling 0 (non-fluctuating):
-
-$$
-SNR_{req} = \frac{[\text{erfc}^{-1}(2P_{fa}) - \text{erfc}^{-1}(2P_d)]^2}{2}
-$$
+For Swerling 0 (non-fluctuating), 90% detection at a false alarm probability of
+10⁻⁶ needs 13.2 dB on a single pulse. The formulas and a table are in
+[Radar Equation](../theory/radar-equation.md#detection-theory).
 
 ### Swerling Target Models
 
@@ -208,7 +206,7 @@ max_range_m = compute_detection_range(
     g_ant_db=35.0,
     freq_hz=10e9,
     rcs_dbsm=0.0,
-    noise_temp_k=290.0,
+    noise_temp_k=290.0,    # Antenna temperature; the receiver adds noise_figure_db
     bandwidth_hz=1e6,
     noise_figure_db=4.0,
     system_loss_db=3.0,

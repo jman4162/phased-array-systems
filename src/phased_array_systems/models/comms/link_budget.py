@@ -25,7 +25,7 @@ class CommsLinkModel:
     Link Budget Equations:
         EIRP = P_tx_total + G_tx - L_tx
         P_rx = EIRP - L_path + G_rx
-        N = 10*log10(k*T*B) + NF
+        N = 10*log10(k*T_sys*B), T_sys = T_ant + 290*(F - 1)
         SNR = P_rx - N
         Margin = SNR - required_SNR
 

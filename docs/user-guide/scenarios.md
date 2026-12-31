@@ -27,7 +27,7 @@ For communications link budget analysis.
 | `required_snr_db` | float | Required | Required SNR for demod (dB) |
 | `scan_angle_deg` | float | `0.0` | Beam scan angle (degrees) |
 | `rx_antenna_gain_db` | float | `None` | RX antenna gain (dB) |
-| `rx_noise_temp_k` | float | `290.0` | RX noise temperature (K) |
+| `rx_noise_temp_k` | float | `290.0` | RX antenna noise temperature (K); the receiver adds the noise figure of the architecture's `RFChainConfig` |
 | `path_loss_model` | str | `"fspl"` | Propagation model |
 | `atmospheric_loss_db` | float | `0.0` | Atmospheric loss (dB) |
 | `rain_loss_db` | float | `0.0` | Rain fade margin (dB) |
@@ -46,7 +46,7 @@ scenario = CommsLinkScenario(
     required_snr_db=12.0,      # 12 dB for 16-QAM
     scan_angle_deg=15.0,       # 15° off boresight
     rx_antenna_gain_db=30.0,   # 30 dBi receive antenna
-    rx_noise_temp_k=300.0,     # System noise temperature
+    rx_noise_temp_k=300.0,     # Antenna noise temperature
     atmospheric_loss_db=0.5,   # Atmospheric absorption
     rain_loss_db=3.0,          # Rain fade margin
 )
@@ -63,7 +63,7 @@ geo_scenario = CommsLinkScenario(
     required_snr_db=8.0,       # QPSK
     scan_angle_deg=0.0,        # Boresight
     rx_antenna_gain_db=40.0,   # Large ground station
-    rx_noise_temp_k=100.0,     # Cooled LNA
+    rx_noise_temp_k=100.0,     # Antenna sees sky, some ground
     atmospheric_loss_db=0.3,
     rain_loss_db=5.0,          # High rain margin
 )
@@ -113,7 +113,7 @@ For radar detection performance analysis.
 | `prf_hz` | float \| None | `None` | Pulse repetition frequency (Hz); dwell = `n_pulses/prf_hz` |
 | `duty_cycle` | float | `1.0` | Transmit duty cycle (avg/peak power) |
 | `scan_angle_deg` | float | `0.0` | Scan angle from boresight (degrees) |
-| `rx_noise_temp_k` | float | `290.0` | Receiver noise temperature (K) |
+| `rx_noise_temp_k` | float | `290.0` | Antenna noise temperature (K); the receiver adds `noise_figure_db` |
 
 There is no pulse-width field: set `bandwidth_hz`, which for an uncompressed
 pulse is about `1/tau`. System losses live on the architecture

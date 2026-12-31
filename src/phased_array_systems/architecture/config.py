@@ -3,7 +3,7 @@
 import math
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 # Valid power-of-two values for sub-array dimensions
 VALID_POWERS_OF_TWO = [2**i for i in range(1, 10)]  # 2, 4, 8, 16, 32, 64, 128, 256, 512
@@ -198,7 +198,11 @@ class RFChainConfig(BaseModel):
     system_loss_db: float = Field(default=0.0, ge=0, description="Additional system losses (dB)")
     rx_stages: list[dict[str, float | str]] | None = Field(
         default=None,
-        description="RX chain stages: list of {name, gain_db, nf_db, iip3_dbm, p1db_dbm}",
+        description=(
+            "RX chain stages of one element channel: list of {name, gain_db, nf_db, "
+            "iip3_dbm, p1db_dbm}. Leave out the array's combining gain, which the "
+            "antenna gain carries"
+        ),
     )
     tx_stages: list[dict[str, float | str]] | None = Field(
         default=None,
@@ -225,6 +229,30 @@ class RFChainConfig(BaseModel):
             raise ValueError("PA efficiency must be between 0 and 1")
         return v
 
+    @field_validator("rx_stages", "tx_stages")
+    @classmethod
+    def validate_stages(
+        cls, v: list[dict[str, float | str]] | None, info: ValidationInfo
+    ) -> list[dict[str, float | str]] | None:
+        """Every stage needs a finite gain and noise figure, and no stage lowers
+        the noise below its input. A negative figure is an array noise figure
+        with the combining gain folded in."""
+        for i, stage in enumerate(v or []):
+            label = f"{info.field_name}: {stage.get('name', f'stage {i}')!r}"
+            for key in ("gain_db", "nf_db"):
+                if key not in stage:
+                    raise ValueError(f"{label} has no {key}")
+                if not math.isfinite(float(stage[key])):
+                    raise ValueError(f"{label} has {key}={stage[key]}, which is not finite")
+            if float(stage["nf_db"]) < 0.0:
+                raise ValueError(
+                    f"{label} has nf_db={stage['nf_db']}, and a noise figure cannot be "
+                    "below 0 dB. Stages describe one element channel; the antenna gain "
+                    "already carries the array's combining gain. array_equivalent_channel "
+                    "in models.rf converts an array to one channel"
+                )
+        return v
+
 
 class TRComponent(BaseModel):
     """One component inside a T/R module chain.
@@ -236,8 +264,12 @@ class TRComponent(BaseModel):
     """
 
     name: str = Field(description="Component name (reliability vocabulary)")
-    gain_db: float = Field(default=0.0, description="Gain (dB, negative for loss)")
-    noise_figure_db: float = Field(default=0.0, ge=0, description="Noise figure (dB)")
+    gain_db: float = Field(
+        default=0.0, allow_inf_nan=False, description="Gain (dB, negative for loss)"
+    )
+    noise_figure_db: float = Field(
+        default=0.0, ge=0, allow_inf_nan=False, description="Noise figure (dB)"
+    )
     p1db_dbm: float = Field(default=100.0, description="Input P1dB (dBm; 100 = ideal)")
     iip3_dbm: float = Field(default=100.0, description="Input IP3 (dBm; 100 = ideal)")
     dc_power_w: float = Field(default=0.0, ge=0, description="DC power draw (W)")

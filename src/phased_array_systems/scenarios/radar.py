@@ -26,7 +26,8 @@ class RadarDetectionScenario(ScenarioBase):
         bandwidth_hz: Signal bandwidth (Hz)
         range_m: Target range (meters)
         target_rcs_dbsm: Target radar cross section (dBsm)
-        rx_noise_temp_k: Receiver noise temperature (K)
+        rx_noise_temp_k: Antenna noise temperature (K); the receiver adds its
+            own noise through RFChainConfig.noise_figure_db
         pfa: Probability of false alarm
         pd_required: Required probability of detection
         n_pulses: Number of pulses integrated
@@ -59,9 +60,7 @@ class RadarDetectionScenario(ScenarioBase):
     bandwidth_hz: float = Field(gt=0, description="Signal bandwidth (Hz)")
     range_m: float = Field(gt=0, description="Target range (m)")
     target_rcs_dbsm: float = Field(description="Target RCS (dBsm)")
-    rx_noise_temp_k: float = Field(
-        default=290.0, gt=0, description="Receiver noise temperature (K)"
-    )
+    rx_noise_temp_k: float = Field(default=290.0, gt=0, description="Antenna noise temperature (K)")
     pfa: float = Field(default=1e-6, gt=0, lt=1, description="Probability of false alarm")
     pd_required: float = Field(
         default=0.9, gt=0, lt=1, description="Required probability of detection"

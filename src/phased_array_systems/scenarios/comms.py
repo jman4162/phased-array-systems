@@ -20,7 +20,8 @@ class CommsLinkScenario(ScenarioBase):
         required_snr_db: Required SNR for demodulation (dB)
         scan_angle_deg: Beam scan angle from boresight (degrees)
         rx_antenna_gain_db: Receive antenna gain (dB), None for isotropic
-        rx_noise_temp_k: Receive system noise temperature (K)
+        rx_noise_temp_k: Antenna noise temperature at the receiver (K); the
+            receiver adds its own noise through RFChainConfig.noise_figure_db
         path_loss_model: Propagation model to use
         path_loss_exponent: Path loss exponent for log-distance model
         rain_rate_mmh: Rain rate for rain attenuation (mm/hr)
@@ -43,7 +44,7 @@ class CommsLinkScenario(ScenarioBase):
         default=None, description="RX antenna gain (dB), None for isotropic"
     )
     rx_noise_temp_k: float = Field(
-        default=290.0, gt=0, description="RX system noise temperature (K)"
+        default=290.0, gt=0, description="RX antenna noise temperature (K)"
     )
     path_loss_model: Literal["fspl", "two_ray", "log_distance"] = Field(
         default="fspl", description="Path loss model"

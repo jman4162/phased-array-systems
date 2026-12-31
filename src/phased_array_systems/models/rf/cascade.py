@@ -143,9 +143,14 @@ def system_noise_temperature(
 ) -> dict[str, float]:
     """Calculate system noise temperature including antenna and losses.
 
-    T_sys = T_ant + T_line + T_rx
+    Referred to the antenna terminals, the plane antenna gain is quoted at:
 
-    Where T_line accounts for loss between antenna and receiver.
+        T_sys = T_ant + (L - 1) * T_line + L * T_rx
+
+    where L is the line loss between antenna and receiver. The receiver term
+    carries L because the loss attenuates the signal but not the noise the
+    receiver adds after it. Use this with the antenna gain alone; the line
+    loss is already in it.
 
     Args:
         antenna_temp_k: Antenna noise temperature in Kelvin
@@ -155,35 +160,37 @@ def system_noise_temperature(
 
     Returns:
         Dictionary with:
-            - system_temp_k: Total system noise temperature
+            - system_temp_k: Total system noise temperature; the three
+              contributions below sum to it
             - antenna_contribution_k: Antenna noise contribution
             - line_contribution_k: Line loss contribution
             - receiver_contribution_k: Receiver contribution
-            - system_nf_db: Effective system noise figure
-    """
-    # Receiver noise temperature
-    t_rx = noise_figure_to_temp(receiver_nf_db)
+            - system_nf_db: Noise figure of line and receiver together. It does
+              not depend on the antenna temperature
 
-    # Line loss contribution
-    # T_line = (L - 1) * T_physical where L is loss factor
+    Raises:
+        ValueError: If an input is negative or not finite. A loss is positive
+            here, unlike the negative gain that describes it in a cascade
+    """
+    for name, value in (
+        ("antenna_temp_k", antenna_temp_k),
+        ("receiver_nf_db", receiver_nf_db),
+        ("line_loss_db", line_loss_db),
+        ("line_temp_k", line_temp_k),
+    ):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise ValueError(f"{name} must be finite and >= 0, got {value}")
+
     l_linear = 10 ** (line_loss_db / 10)
     t_line = (l_linear - 1) * line_temp_k
-
-    # Antenna temperature after line loss
-    t_ant_after_loss = antenna_temp_k / l_linear
-
-    # Total system temperature
-    t_sys = t_ant_after_loss + t_line + t_rx
-
-    # Effective system NF (referenced to antenna)
-    system_nf_db = noise_temp_to_figure(t_sys - T0) if t_sys > T0 else 0.0
+    t_rx = l_linear * noise_figure_to_temp(receiver_nf_db)
 
     return {
-        "system_temp_k": t_sys,
-        "antenna_contribution_k": t_ant_after_loss,
+        "system_temp_k": antenna_temp_k + t_line + t_rx,
+        "antenna_contribution_k": antenna_temp_k,
         "line_contribution_k": t_line,
         "receiver_contribution_k": t_rx,
-        "system_nf_db": system_nf_db,
+        "system_nf_db": noise_temp_to_figure(t_line + t_rx),
     }
 
 

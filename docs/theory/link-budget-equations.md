@@ -118,6 +118,9 @@ $$
 
 - $T_0$ = Reference temperature (290 K)
 - $F$ = Noise figure (linear)
+- $T_{ant}$ = Antenna noise temperature (K), the `rx_noise_temp_k` input
+
+For an active receive array, see [Receive Gain and Noise Figure](receive-gain-noise.md).
 
 ### Noise Figure
 
@@ -125,7 +128,7 @@ $$
 F_{dB} = 10\log_{10}(F) = 10\log_{10}\left(1 + \frac{T_{rx}}{T_0}\right)
 $$
 
-Total noise power including noise figure:
+Total noise power including noise figure, for $T_{ant} = T_0$:
 
 $$
 N_{dBW} = 10\log_{10}(kT_0B) + NF_{dB}
@@ -140,7 +143,7 @@ $$
 Expanding:
 
 $$
-SNR = EIRP - L_{path} + G_{rx} - 10\log_{10}(kT_0B) - NF
+SNR = EIRP - L_{path} + G_{rx} - 10\log_{10}(kT_{sys}B)
 $$
 
 ## Link Margin
@@ -170,7 +173,7 @@ Units: dB/K
 - TX losses: 1.5 dB
 - RX antenna gain: 30 dBi
 - RX noise figure: 3 dB
-- RX noise temp: 290 K
+- RX antenna noise temp: 290 K
 - Bandwidth: 10 MHz
 - Required SNR: 10 dB
 - Atmospheric loss: 0.5 dB
@@ -237,7 +240,7 @@ $$
 | Change | Effect |
 |--------|--------|
 | Higher G/T | Better sensitivity |
-| Lower NF | +1 dB NF reduction = +1 dB SNR |
+| Lower NF | 1 dB lower NF = +1 dB SNR with a 290 K antenna, more with a colder one (+2.3 dB from 2 dB to 1 dB NF at 60 K) |
 | Narrower BW | Lower noise (but also signal BW) |
 
 ## See Also

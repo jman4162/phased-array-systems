@@ -11,6 +11,8 @@ from phased_array_systems.models.rf import (
     noise_figure_to_temp,
     noise_temp_to_figure,
     system_noise_temperature,
+    # Array as one channel
+    array_equivalent_channel,
     # Gain
     cascade_gain,
     cascade_gain_db,
@@ -43,6 +45,15 @@ Functions for calculating cascaded noise figure and noise temperature conversion
       show_root_heading: true
 
 ::: phased_array_systems.models.rf.cascade.system_noise_temperature
+    options:
+      show_root_heading: true
+
+## Array Equivalent Channel
+
+Reduces a receive array to the one channel a cascade needs. See
+[Receive Gain and Noise Figure](../../theory/receive-gain-noise.md).
+
+::: phased_array_systems.models.rf.array_noise.array_equivalent_channel
     options:
       show_root_heading: true
 
@@ -139,9 +150,11 @@ result = system_noise_temperature(
     line_loss_db=0.5,        # Cable/waveguide loss
 )
 
-print(f"System Temperature: {result['system_temp_k']:.1f} K")
-print(f"Antenna contribution: {result['antenna_contribution_k']:.1f} K")
-print(f"Receiver contribution: {result['receiver_contribution_k']:.1f} K")
+# Referred to the antenna terminals; the contributions sum to the total
+print(f"System Temperature: {result['system_temp_k']:.1f} K")             # 275.7 K
+print(f"Antenna contribution: {result['antenna_contribution_k']:.1f} K")    # 50.0 K
+print(f"Line contribution: {result['line_contribution_k']:.1f} K")          # 35.4 K
+print(f"Receiver contribution: {result['receiver_contribution_k']:.1f} K")  # 190.3 K
 ```
 
 ### Cascaded IIP3 and SFDR
