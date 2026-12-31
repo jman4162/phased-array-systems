@@ -12,7 +12,7 @@
   "beamwidth_el_deg": 4.018629059644247,
   "beamwidth_fallback_used": false,
   "bf_compute_gops": 126.0,
-  "bf_data_rate_gbps": 130.0,
+  "bf_data_rate_gbps": 65.0,
   "cascade_gain_db": 43.0,
   "cascade_iip3_dbm": -8.14519381137395,
   "cascade_mds_dbm": -95.14303137281313,

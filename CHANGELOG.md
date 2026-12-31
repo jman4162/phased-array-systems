@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `noise_temp_system_k` rises with it. Set `feed_loss_db=0` if the feed is already a
   stage in `rx_stages`. T/R module arrays with the feed behind the amplifiers, and
   the comms model, are unchanged.
+- **Digital beamformer data rates were twice the real rate** (`evaluate.py`). I and Q
+  were counted by the caller and again by `digital_beamformer_data_rate`.
+  `bf_data_rate_gbps` and `tx_bf_data_rate_gbps` are now half their earlier values:
+  64 channels at 25 MS/s and 12 bits need 48 Gbps with overhead, not 96.
 - **`system_noise_temperature` mixed two reference planes** (`models/rf/cascade.py`).
   The antenna and receiver terms were referred to the receiver input and the line
   term to the antenna. All three are now referred to the antenna terminals,

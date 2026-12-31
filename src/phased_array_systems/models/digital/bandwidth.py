@@ -74,7 +74,7 @@ def digital_beamformer_data_rate(
     Args:
         n_elements: Number of array elements (each with ADC)
         sample_rate_hz: ADC sample rate in Hz
-        bits_per_sample: Bits per sample (typically 12-16)
+        bits_per_sample: Bits per real sample, in each of I and Q (typically 12-16)
         n_channels: Number of channels per element (2 for I/Q)
         overhead_factor: Protocol overhead (framing, sync, etc.)
 

@@ -283,7 +283,8 @@ def evaluate_case(
         sample_rate = bw * arch.digital.oversampling_ratio
         # Physical bit width sizes the data stream, not ENOB (a 12-bit
         # converter with 10.5 effective bits still moves 12-bit words)
-        bits_per_sample = arch.digital.adc_bits_physical * 2  # I + Q
+        # digital_beamformer_data_rate counts I and Q
+        bits_per_sample = arch.digital.adc_bits_physical
 
         # Digitized channel count follows the digitization level
         # (element / subarray / analog), not the raw element count
@@ -351,7 +352,7 @@ def evaluate_case(
             tx_rate = digital_beamformer_data_rate(
                 n_channels,
                 sample_rate,
-                dac_bits * 2,  # I + Q
+                dac_bits,
             )
             metrics["tx_bf_data_rate_gbps"] = tx_rate["with_overhead_gbps"]
 
