@@ -103,11 +103,9 @@ The required SNR depends on:
 - False alarm probability (Pfa)
 - Target fluctuation model (Swerling)
 
-For Swerling 0 (non-fluctuating):
-
-$$
-SNR_{req} = \frac{[\text{erfc}^{-1}(2P_{fa}) - \text{erfc}^{-1}(2P_d)]^2}{2}
-$$
+For Swerling 0 (non-fluctuating), 90% detection at a false alarm probability of
+10⁻⁶ needs 13.2 dB on a single pulse. The formulas and a table are in
+[Radar Equation](../theory/radar-equation.md#detection-theory).
 
 ### Swerling Target Models
 

@@ -143,7 +143,7 @@ $$
 Expanding:
 
 $$
-SNR = EIRP - L_{path} + G_{rx} - 10\log_{10}(kT_0B) - NF
+SNR = EIRP - L_{path} + G_{rx} - 10\log_{10}(kT_{sys}B)
 $$
 
 ## Link Margin
@@ -240,7 +240,7 @@ $$
 | Change | Effect |
 |--------|--------|
 | Higher G/T | Better sensitivity |
-| Lower NF | +1 dB NF reduction = +1 dB SNR |
+| Lower NF | 1 dB lower NF = +1 dB SNR with a 290 K antenna, more with a colder one (+2.3 dB from 2 dB to 1 dB NF at 60 K) |
 | Narrower BW | Lower noise (but also signal BW) |
 
 ## See Also

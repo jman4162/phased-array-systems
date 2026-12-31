@@ -123,8 +123,11 @@ $$
 ### Noise Power
 
 $$
-N = 10 \log_{10}(kTB) + NF
+N = 10 \log_{10}(k T_{sys} B), \qquad T_{sys} = T_{ant} + T_0 (F - 1)
 $$
+
+$T_{ant}$ is `rx_noise_temp_k`, $T_0$ is 290 K, and $F$ is the noise factor of the
+receive chain in `RFChainConfig`.
 
 ### SNR and Margin
 

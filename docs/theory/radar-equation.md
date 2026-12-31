@@ -112,21 +112,30 @@ More precisely, the integration gain depends on the required $P_d$ and $P_{fa}$.
 
 ### Single-Pulse Detection
 
-For a Gaussian noise background and non-fluctuating target (Swerling 0), the detection probability relates to SNR through:
+For a Gaussian noise background, a non-fluctuating target (Swerling 0) and an
+envelope detector, the detection probability is
 
 $$
-P_d = \frac{1}{2}\text{erfc}\left[\text{erfc}^{-1}(2P_{fa}) - \sqrt{SNR}\right]
+P_d = Q_1\left(\sqrt{2\,SNR},\ \sqrt{-2 \ln P_{fa}}\right)
 $$
+
+where $Q_1$ is the first-order Marcum Q function.
 
 ### Required SNR
 
-For given $P_d$ and $P_{fa}$:
+`compute_snr_for_pd` inverts this numerically. Albersheim's equation
+(`albersheim_snr`) approximates it for $n$ noncoherently integrated pulses, in dB:
 
 $$
-SNR_{req} \approx \ln\left(\frac{1}{P_{fa}}\right) + \ln\left(\frac{1}{1-P_d}\right)
+SNR_{req} \approx -5 \log_{10} n + \left(6.2 + \frac{4.54}{\sqrt{n + 0.44}}\right)
+\log_{10}\left(A + 0.12AB + 1.7B\right)
 $$
 
-Exact single-pulse values for a non-fluctuating target, from `compute_snr_for_pd`:
+$$
+A = \ln\frac{0.62}{P_{fa}}, \qquad B = \ln\frac{P_d}{1 - P_d}
+$$
+
+Exact single-pulse values, which Albersheim's equation matches to within 0.15 dB:
 
 | $P_d$ | $P_{fa} = 10^{-6}$ | $P_{fa} = 10^{-9}$ |
 |-----------|------------------------|------------------------|

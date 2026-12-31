@@ -35,8 +35,8 @@ A lossy part ahead of the LNA attenuates the signal and also radiates noise of
 its own. `system_loss_db` covers only the attenuation, which is the whole effect
 for an antenna at 290 K and too little for a colder one. With a 60 K antenna and
 an LNA noise figure of 1 dB, 2 dB of loss ahead of the LNA costs 4.1 dB of SNR as
-a stage and 2.0 dB in `system_loss_db`. A circulator or radome that both paths cross goes in
-both places, once each, with its one-way loss.
+a stage and 2.0 dB in `system_loss_db`. A circulator or radome that both paths
+cross goes in both places, once each, with its one-way loss.
 
 ## One channel for the whole array
 
@@ -141,6 +141,24 @@ arch = Architecture(
 
 Any network of combiners can be handled this way once each element's path is
 written as one gain and one noise figure relative to a uniform combiner.
+
+A channel that has failed or been switched off lowers the array gain and still
+adds noise. `g_peak_db` knows the configured taper but not the failures, so add the
+rise in `taper_loss_db` over the healthy array to `system_loss_db`. With 64 of 256
+elements of a uniform array failed, that is 1.25 dB. It covers receive only.
+
+For the noise, it matters where the channel ends. If the combiner input sees a load, enter -80 dB of gain and an 80 dB noise figure. If the load is
+ahead of an LNA that is still on, the LNA amplifies its noise, so cascade the two:
+a 25 dB, 3 dB NF LNA gives -55 dB and 83 dB, and 28 dB more noise at the combiner.
+
+### Assumptions
+
+- Noise is independent between channels, and each element sees the same antenna
+  temperature. Mutual coupling correlates the noise and changes the impedance the
+  LNA sees with scan angle, and neither is modeled.
+- Passive parts are at 290 K, so their noise figure equals their loss.
+- The combining is analog. With digital beamforming, each channel has its own ADC
+  noise ahead of the sum, so include the ADC in the channel.
 
 ## Attenuator tapers and LNA gain
 

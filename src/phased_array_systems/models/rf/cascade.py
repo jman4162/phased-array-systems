@@ -167,7 +167,20 @@ def system_noise_temperature(
             - receiver_contribution_k: Receiver contribution
             - system_nf_db: Noise figure of line and receiver together. It does
               not depend on the antenna temperature
+
+    Raises:
+        ValueError: If an input is negative or not finite. A loss is positive
+            here, unlike the negative gain that describes it in a cascade
     """
+    for name, value in (
+        ("antenna_temp_k", antenna_temp_k),
+        ("receiver_nf_db", receiver_nf_db),
+        ("line_loss_db", line_loss_db),
+        ("line_temp_k", line_temp_k),
+    ):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise ValueError(f"{name} must be finite and >= 0, got {value}")
+
     l_linear = 10 ** (line_loss_db / 10)
     t_line = (l_linear - 1) * line_temp_k
     t_rx = l_linear * noise_figure_to_temp(receiver_nf_db)

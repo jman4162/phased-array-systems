@@ -65,7 +65,7 @@ class RadarModel:
         σ = Target radar cross section (m^2)
         R = Range to target (m)
         L_sys = System losses
-        N = Noise power = kTB
+        N = Noise power = k*T_sys*B, T_sys = T_ant + 290*(F - 1)
 
     Attributes:
         name: Model block name for identification

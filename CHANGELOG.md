@@ -17,18 +17,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is now the noise figure of line and receiver together; it had depended on the
   antenna temperature and read 0 dB for any system below 290 K. **Results change**
   whenever `line_loss_db > 0`, and `system_nf_db` also changes whenever the antenna
-  is not at 290 K. `evaluate_case` does not call this function.
+  is not at 290 K. Negative inputs now raise. `evaluate_case` does not call this
+  function.
 - **`compute_detection_range` scaled the antenna temperature by the noise figure**
   (`models/radar/equation.py`). It used k T B F, where `RadarModel` uses
   T_sys = T_ant + 290 (F - 1). The two agree at 290 K; at 60 K with a 1 dB noise
   figure the helper read 16% long. It now matches `detection_range_m`.
-- **Negative stage noise figures were accepted** (`architecture/config.py`).
-  `rx_stages` and `tx_stages` entries with `nf_db < 0` now raise at load. Such a
-  value is an array noise figure with the combining gain folded in, and the antenna
-  gain already carries that: for 256 elements it added 24 dB of SNR.
+- **Unphysical stages were accepted** (`architecture/config.py`). `rx_stages` and
+  `tx_stages` entries now raise at load if `nf_db` is negative, or if `gain_db` or
+  `nf_db` is missing or not finite. A negative value is an array noise figure with
+  the combining gain folded in, and the antenna gain already carries that: for 256
+  elements it added 24 dB of SNR. A NaN gain gave an infinite SNR. `TRComponent`
+  gains and noise figures must be finite too.
 - **`rx_noise_temp_k` was documented as receiver or system temperature.** The
   models use it as the antenna temperature and add the receiver through the noise
-  figure. Descriptions and examples now say so; behavior is unchanged.
+  figure. Descriptions and examples now say so, and the link budget formulas in the
+  docs use T_sys = T_ant + 290 (F - 1); behavior is unchanged.
 - **Receive loss ahead of the LNA was documented as `system_loss_db`**
   (`docs/user-guide/architecture.md`). That field attenuates the signal and adds no
   noise, so it is optimistic for an antenna colder than 290 K: at 60 K with an
@@ -36,8 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says to make it the first receive stage. Behavior is unchanged.
 - **The worked example in the radar equation page was 20 dB off**
   (`docs/theory/radar-equation.md`), and its required-SNR table differed from
-  `compute_snr_for_pd` by up to 2.4 dB. Both are corrected, and a test now holds the
-  table to the model.
+  `compute_snr_for_pd` by up to 2.4 dB. The two Swerling 0 formulas above the table
+  did not reproduce it either; they are now the Marcum Q form and Albersheim's
+  equation. A third in `docs/user-guide/radar-detection.md`, 3.6 dB low at Pd 0.9
+  and Pfa 1e-6, now links there. Tests hold the table and both formulas to the model.
 
 ### Added
 

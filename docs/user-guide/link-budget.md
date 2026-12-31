@@ -46,15 +46,20 @@ SNR = P_{rx} - N
 $$
 
 $$
-N = 10 \log_{10}(kTB) + NF
+N = 10 \log_{10}(k T_{sys} B), \qquad T_{sys} = T_{ant} + T_0 (F - 1)
 $$
 
 Where:
 
 - $k$ = Boltzmann constant (1.38×10⁻²³ J/K)
-- $T$ = Noise temperature (K)
+- $T_{ant}$ = Antenna noise temperature (K), `rx_noise_temp_k`
+- $T_0$ = 290 K
+- $F$ = Noise factor, $10^{NF/10}$
 - $B$ = Bandwidth (Hz)
-- $NF$ = Noise figure (dB)
+
+The far-end receiver takes its noise figure from the same `RFChainConfig` as the
+transmitting array: `noise_figure_db`, or in `evaluate_case` the cascade when
+`rx_stages` or `trm.rx_chain` is set.
 
 ## Basic Usage
 

@@ -231,20 +231,25 @@ class RFChainConfig(BaseModel):
 
     @field_validator("rx_stages", "tx_stages")
     @classmethod
-    def validate_stage_noise_figures(
+    def validate_stages(
         cls, v: list[dict[str, float | str]] | None, info: ValidationInfo
     ) -> list[dict[str, float | str]] | None:
-        """No stage lowers the noise below its input. A negative figure is an
-        array noise figure with the combining gain folded in."""
+        """Every stage needs a finite gain and noise figure, and no stage lowers
+        the noise below its input. A negative figure is an array noise figure
+        with the combining gain folded in."""
         for i, stage in enumerate(v or []):
-            # Written so that NaN is rejected too
-            if "nf_db" in stage and not float(stage["nf_db"]) >= 0.0:
+            label = f"{info.field_name}: {stage.get('name', f'stage {i}')!r}"
+            for key in ("gain_db", "nf_db"):
+                if key not in stage:
+                    raise ValueError(f"{label} has no {key}")
+                if not math.isfinite(float(stage[key])):
+                    raise ValueError(f"{label} has {key}={stage[key]}, which is not finite")
+            if float(stage["nf_db"]) < 0.0:
                 raise ValueError(
-                    f"{info.field_name}: {stage.get('name', f'stage {i}')!r} has "
-                    f"nf_db={stage['nf_db']}, and a noise figure cannot be below 0 dB. "
-                    "Stages describe one element channel; the antenna gain already "
-                    "carries the array's combining gain. array_equivalent_channel in "
-                    "models.rf converts an array to one channel"
+                    f"{label} has nf_db={stage['nf_db']}, and a noise figure cannot be "
+                    "below 0 dB. Stages describe one element channel; the antenna gain "
+                    "already carries the array's combining gain. array_equivalent_channel "
+                    "in models.rf converts an array to one channel"
                 )
         return v
 
@@ -259,8 +264,12 @@ class TRComponent(BaseModel):
     """
 
     name: str = Field(description="Component name (reliability vocabulary)")
-    gain_db: float = Field(default=0.0, description="Gain (dB, negative for loss)")
-    noise_figure_db: float = Field(default=0.0, ge=0, description="Noise figure (dB)")
+    gain_db: float = Field(
+        default=0.0, allow_inf_nan=False, description="Gain (dB, negative for loss)"
+    )
+    noise_figure_db: float = Field(
+        default=0.0, ge=0, allow_inf_nan=False, description="Noise figure (dB)"
+    )
     p1db_dbm: float = Field(default=100.0, description="Input P1dB (dBm; 100 = ideal)")
     iip3_dbm: float = Field(default=100.0, description="Input IP3 (dBm; 100 = ideal)")
     dc_power_w: float = Field(default=0.0, ge=0, description="DC power draw (W)")

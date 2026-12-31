@@ -55,8 +55,12 @@ def array_equivalent_channel(
             (dB), including its attenuator setting. Leave out the 1/M split
             of the combiner; include its dissipative loss. ``-inf`` is a path
             the combiner gives zero weight, which adds no signal and no noise.
-            A channel that ends in a load still adds the noise of the load:
-            enter it as a deep pad, such as -80 dB with an 80 dB noise figure
+            A load at the combiner input still adds its own noise: enter it as
+            a deep pad, -80 dB with an 80 dB noise figure. A load ahead of a
+            live LNA adds more, because the LNA amplifies it: enter the pad and
+            the LNA in cascade, -55 dB and 83 dB for a 25 dB, 3 dB NF LNA.
+            Failed channels also raise ``taper_loss_db``, and ``g_peak_db``
+            does not include that rise: add it to ``system_loss_db``
         noise_figures_db: Noise figure of each channel over the same path (dB)
 
     Returns:

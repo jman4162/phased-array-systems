@@ -15,14 +15,21 @@ from pathlib import Path
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from scipy.integrate import quad
+from scipy.special import i0e
 
-from phased_array_systems.architecture import Architecture, ArrayConfig, RFChainConfig
+from phased_array_systems.architecture import (
+    Architecture,
+    ArrayConfig,
+    RFChainConfig,
+    TRComponent,
+)
 from phased_array_systems.evaluate import evaluate_case
 from phased_array_systems.models.antenna.taper import (
     compute_taper_efficiency,
     generate_taper_weights,
 )
-from phased_array_systems.models.radar.detection import compute_snr_for_pd
+from phased_array_systems.models.radar.detection import albersheim_snr, compute_snr_for_pd
 from phased_array_systems.models.radar.equation import RadarModel, compute_detection_range
 from phased_array_systems.models.rf import (
     array_equivalent_channel,
@@ -76,6 +83,24 @@ class TestSystemNoiseTemperature:
         t_rx_plane = t_ant / loss + (1 - 1 / loss) * 290.0 + 290.0 * (lin(nf_db) - 1)
         at_antenna = system_noise_temperature(t_ant, nf_db, loss_db)["system_temp_k"]
         assert 1.0 / at_antenna == pytest.approx((1.0 / loss) / t_rx_plane)
+
+    @pytest.mark.parametrize(
+        "name", ["antenna_temp_k", "receiver_nf_db", "line_loss_db", "line_temp_k"]
+    )
+    @pytest.mark.parametrize("value", [-3.0, float("nan"), float("inf")])
+    def test_rejects_unphysical_input(self, name, value):
+        """A loss is positive here and negative as an rx_stages gain, so -3 is
+        an easy slip. It returned 290 K without complaint."""
+        inputs = {"antenna_temp_k": 290.0, "receiver_nf_db": 3.0, name: value}
+        with pytest.raises(ValueError, match=name):
+            system_noise_temperature(**inputs)
+
+    def test_a_noise_figure_is_worth_more_than_its_decibels_with_a_cold_antenna(self):
+        """docs/theory/link-budget-equations.md quotes 2.3 dB at 60 K."""
+        for antenna_temp_k, gained_db in ((290.0, 1.0), (60.0, 2.3)):
+            at_2_db = system_noise_temperature(antenna_temp_k, 2.0)["system_temp_k"]
+            at_1_db = system_noise_temperature(antenna_temp_k, 1.0)["system_temp_k"]
+            assert db(at_2_db / at_1_db) == pytest.approx(gained_db, abs=0.01)
 
 
 class TestDetectionRangeHelper:
@@ -171,8 +196,8 @@ class TestStageNoiseFigureGuard:
     of the array was folded in, and the antenna gain already carries it."""
 
     @pytest.mark.parametrize("field", ["rx_stages", "tx_stages"])
-    @pytest.mark.parametrize("nf_db", [-22.0, -0.01, float("nan"), "-3"])
-    def test_rejects_negative(self, field, nf_db):
+    @pytest.mark.parametrize("nf_db", [-22.0, -0.01, float("nan"), float("inf"), "-3"])
+    def test_rejects_unphysical_noise_figure(self, field, nf_db):
         stage = {"name": "array", "gain_db": 49.0, "nf_db": nf_db}
         with pytest.raises(ValidationError, match=f"{field}.*array.*nf_db"):
             RFChainConfig(tx_power_w_per_elem=1.0, **{field: [stage]})
@@ -183,6 +208,29 @@ class TestStageNoiseFigureGuard:
         stage = {"name": "lna", "gain_db": 25.0, "nf_db": nf_db}
         rf = RFChainConfig(tx_power_w_per_elem=1.0, **{field: [stage]})
         assert getattr(rf, field) == [stage]
+
+    @pytest.mark.parametrize("field", ["rx_stages", "tx_stages"])
+    @pytest.mark.parametrize("gain_db", [float("nan"), float("inf"), float("-inf")])
+    def test_rejects_a_gain_that_is_not_finite(self, field, gain_db):
+        """NaN gave an infinite SNR, which passes every requirement."""
+        stage = {"name": "lna", "gain_db": gain_db, "nf_db": 3.0}
+        with pytest.raises(ValidationError, match=f"{field}.*lna.*gain_db"):
+            RFChainConfig(tx_power_w_per_elem=1.0, **{field: [stage]})
+
+    @pytest.mark.parametrize("field", ["rx_stages", "tx_stages"])
+    @pytest.mark.parametrize("missing", ["gain_db", "nf_db"])
+    def test_rejects_a_missing_value(self, field, missing):
+        stage = {"name": "lna", "gain_db": 25.0, "nf_db": 3.0}
+        del stage[missing]
+        with pytest.raises(ValidationError, match=f"{field}.*lna.*{missing}"):
+            RFChainConfig(tx_power_w_per_elem=1.0, **{field: [stage]})
+
+    @pytest.mark.parametrize("field", ["gain_db", "noise_figure_db"])
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_a_module_component_is_held_to_the_same_rule(self, field, value):
+        """Stages derived from trm are filled in after RFChainConfig validates."""
+        with pytest.raises(ValidationError, match=field):
+            TRComponent(**{"name": "lna", "gain_db": 25.0, "noise_figure_db": 3.0, field: value})
 
     def test_names_the_offending_stage_when_unnamed(self):
         stages = [{"gain_db": 25.0, "nf_db": 3.0}, {"gain_db": -3.0, "nf_db": -3.0}]
@@ -255,6 +303,77 @@ class TestArrayEquivalentChannel:
         assert snr_gain_from_average(pads) == pytest.approx(25.0, rel=1e-3)
         none = array_equivalent_channel([0.0] * 50 + [-math.inf] * 50, [0.0] * 100)
         assert snr_gain_from_average(none) == pytest.approx(50.0)
+
+    def test_a_load_ahead_of_a_live_lna_adds_as_much_noise_as_a_live_channel(self):
+        """The LNA amplifies the load's noise and adds its own. 50 live and 50
+        loaded channels of noise factor f give 50^2 / (100 f), against
+        50^2 / (50 f + 50 / g) with the loads at the combiner instead."""
+        lna = (25.0, 3.0)
+        loaded = friis_noise_figure([(-80.0, 80.0), lna])
+        assert loaded["total_gain_db"] == pytest.approx(-55.0)
+        assert loaded["total_nf_db"] == pytest.approx(83.0)
+        ahead = array_equivalent_channel(
+            [lna[0]] * 50 + [loaded["total_gain_db"]] * 50,
+            [lna[1]] * 50 + [loaded["total_nf_db"]] * 50,
+        )
+        assert snr_gain_from_average(ahead) == pytest.approx(25.0 / lin(3.0), rel=1e-3)
+        at_combiner = array_equivalent_channel(
+            [lna[0]] * 50 + [-80.0] * 50, [lna[1]] * 50 + [80.0] * 50
+        )
+        expected = 50.0**2 / (50 * lin(3.0) + 50 / lin(25.0))
+        assert snr_gain_from_average(at_combiner) == pytest.approx(expected, rel=1e-3)
+
+    @pytest.mark.parametrize("antenna_temp_k", [60.0, 290.0])
+    @pytest.mark.parametrize("taper", ["uniform", "taylor"])
+    @pytest.mark.parametrize("dead", [(-80.0, 80.0), (-55.0, 83.0)], ids=["combiner", "lna"])
+    def test_failed_channels_entered_as_the_docs_say(self, dead, taper, antenna_temp_k):
+        """The average channel carries the noise of failed channels. The gain
+        they take from the array is not in g_peak_db, so the rise in taper loss
+        goes in system_loss_db. Checked against signal and noise powers."""
+        w = np.ones(256)
+        if taper == "taylor":
+            w = np.outer(*[generate_taper_weights("taylor", 16, -30.0)] * 2).ravel()
+        live_db, nf_db = 25.0 + 20 * np.log10(w), np.full(256, 3.0)
+        failed = np.zeros(256, bool)
+        failed[np.random.default_rng(4).choice(256, 64, replace=False)] = True
+        g_db, f_db = np.where(failed, dead[0], live_db), np.where(failed, dead[1], nf_db)
+
+        def snr(gains_db, nfs_db, system_loss_db=0.0):
+            ch = array_equivalent_channel(gains_db, nfs_db)
+            stage = {
+                "name": "array",
+                "gain_db": ch["channel_gain_avg_db"],
+                "nf_db": ch["channel_nf_avg_db"],
+            }
+            arch = Architecture(
+                array=ArrayConfig(nx=16, ny=16, taper_type=taper, taper_sll_db=-30.0),
+                rf=RFChainConfig(
+                    tx_power_w_per_elem=10.0,
+                    feed_loss_db=0.0,
+                    system_loss_db=system_loss_db,
+                    rx_stages=[stage],
+                ),
+            )
+            scenario = RadarDetectionScenario(
+                freq_hz=10e9,
+                bandwidth_hz=1e6,
+                range_m=50e3,
+                target_rcs_dbsm=0.0,
+                rx_noise_temp_k=antenna_temp_k,
+            )
+            return evaluate_case(arch, scenario)["snr_single_pulse_db"], ch["taper_loss_db"]
+
+        def direct(gains_db, nfs_db):
+            g, f = 10 ** (gains_db / 10), 10 ** (nfs_db / 10)
+            noise = (g * (antenna_temp_k + 290.0 * (f - 1))).sum()
+            return db(np.sqrt(g).sum() ** 2 / noise)
+
+        healthy_snr, healthy_loss = snr(live_db, nf_db)
+        _, failed_loss = snr(g_db, f_db)
+        failed_snr, _ = snr(g_db, f_db, system_loss_db=failed_loss - healthy_loss)
+        cost = direct(live_db, nf_db) - direct(g_db, f_db)
+        assert healthy_snr - failed_snr == pytest.approx(cost, abs=1e-6)
+        assert cost > 1.0
 
     @pytest.mark.parametrize("antenna_temp_k", [20.0, 60.0, 290.0, 600.0])
     def test_pairings_at_other_antenna_temperatures(self, antenna_temp_k):
@@ -377,6 +496,28 @@ class TestArrayEquivalentChannel:
     def test_rejects_bad_input(self, gains, nfs, message):
         with pytest.raises(ValueError, match=message):
             array_equivalent_channel(gains, nfs)
+
+
+@pytest.mark.parametrize("pfa", [1e-6, 1e-9])
+@pytest.mark.parametrize("pd", [0.5, 0.9, 0.99])
+def test_swerling_0_formulas_in_the_radar_equation_page(pd, pfa):
+    """The page gives Pd = Q1(sqrt(2 SNR), sqrt(-2 ln Pfa)) as exact, and says
+    Albersheim's equation is within 0.15 dB of it over the table."""
+    text = (DOCS / "theory" / "radar-equation.md").read_text()
+    assert r"P_d = Q_1\left(\sqrt{2\,SNR},\ \sqrt{-2 \ln P_{fa}}\right)" in text
+    assert r"\left(6.2 + \frac{4.54}{\sqrt{n + 0.44}}\right)" in text
+    assert r"\log_{10}\left(A + 0.12AB + 1.7B\right)" in text
+
+    snr_db = compute_snr_for_pd(pd=pd, pfa=pfa, swerling=0, n_pulses=1, integration="noncoherent")
+    # Q1(a, b) from its definition: the Rician density integrated above b
+    a, b = math.sqrt(2.0 * lin(snr_db)), math.sqrt(-2.0 * math.log(pfa))
+    marcum_q, _ = quad(lambda x: x * math.exp(-((x - a) ** 2) / 2) * i0e(a * x), b, a + b + 12)
+    assert marcum_q == pytest.approx(pd, rel=1e-6)
+
+    a, b = math.log(0.62 / pfa), math.log(pd / (1.0 - pd))
+    albersheim_db = (6.2 + 4.54 / math.sqrt(1.44)) * math.log10(a + 0.12 * a * b + 1.7 * b)
+    assert albersheim_db == pytest.approx(albersheim_snr(pd, pfa))
+    assert albersheim_db == pytest.approx(snr_db, abs=0.15)
 
 
 def test_required_snr_table_in_the_radar_equation_page():

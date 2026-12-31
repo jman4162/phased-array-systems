@@ -27,7 +27,7 @@ For communications link budget analysis.
 | `required_snr_db` | float | Required | Required SNR for demod (dB) |
 | `scan_angle_deg` | float | `0.0` | Beam scan angle (degrees) |
 | `rx_antenna_gain_db` | float | `None` | RX antenna gain (dB) |
-| `rx_noise_temp_k` | float | `290.0` | RX antenna noise temperature (K); the receiver adds `noise_figure_db` |
+| `rx_noise_temp_k` | float | `290.0` | RX antenna noise temperature (K); the receiver adds the noise figure of the architecture's `RFChainConfig` |
 | `path_loss_model` | str | `"fspl"` | Propagation model |
 | `atmospheric_loss_db` | float | `0.0` | Atmospheric loss (dB) |
 | `rain_loss_db` | float | `0.0` | Rain fade margin (dB) |
