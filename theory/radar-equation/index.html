@@ -16,7 +16,7 @@
         <link rel="prev" href="../link-budget-equations/">
       
       
-        <link rel="next" href="../aperture-power-density/">
+        <link rel="next" href="../receive-gain-noise/">
       
       
         
@@ -2087,6 +2087,8 @@
       
         
       
+        
+      
     
     
     
@@ -2514,6 +2516,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3087,7 +3117,7 @@ SNR = \frac{P_t G^2 \lambda^2 \sigma}{(4\pi)^3 R^4 k T_s B_n L_s}
 <li><span class="arithmatex">\(\sigma\)</span> = Target RCS (m²)</li>
 <li><span class="arithmatex">\(R\)</span> = Range (m)</li>
 <li><span class="arithmatex">\(k\)</span> = Boltzmann constant = 1.38×10⁻²³ J/K</li>
-<li><span class="arithmatex">\(T_s\)</span> = System noise temperature (K)</li>
+<li><span class="arithmatex">\(T_s\)</span> = System noise temperature (K), <span class="arithmatex">\(T_{ant} + T_0(F - 1)\)</span>; see <a href="../receive-gain-noise/">Receive Gain and Noise Figure</a></li>
 <li><span class="arithmatex">\(B_n\)</span> = Noise bandwidth (Hz)</li>
 <li><span class="arithmatex">\(L_s\)</span> = System losses (linear)</li>
 </ul>
@@ -3111,16 +3141,23 @@ SNR_N \approx \sqrt{N} \cdot SNR_1
 <p>More precisely, the integration gain depends on the required <span class="arithmatex">\(P_d\)</span> and <span class="arithmatex">\(P_{fa}\)</span>.</p>
 <h2 id="detection-theory">Detection Theory<a class="headerlink" href="#detection-theory" title="Permanent link">&para;</a></h2>
 <h3 id="single-pulse-detection">Single-Pulse Detection<a class="headerlink" href="#single-pulse-detection" title="Permanent link">&para;</a></h3>
-<p>For a Gaussian noise background and non-fluctuating target (Swerling 0), the detection probability relates to SNR through:</p>
+<p>For a Gaussian noise background, a non-fluctuating target (Swerling 0) and an
+envelope detector, the detection probability is</p>
 <div class="arithmatex">\[
-P_d = \frac{1}{2}\text{erfc}\left[\text{erfc}^{-1}(2P_{fa}) - \sqrt{SNR}\right]
+P_d = Q_1\left(\sqrt{2\,SNR},\ \sqrt{-2 \ln P_{fa}}\right)
 \]</div>
+<p>where <span class="arithmatex">\(Q_1\)</span> is the first-order Marcum Q function.</p>
 <h3 id="required-snr">Required SNR<a class="headerlink" href="#required-snr" title="Permanent link">&para;</a></h3>
-<p>For given <span class="arithmatex">\(P_d\)</span> and <span class="arithmatex">\(P_{fa}\)</span>:</p>
+<p><code>compute_snr_for_pd</code> inverts this numerically. Albersheim's equation
+(<code>albersheim_snr</code>) approximates it for <span class="arithmatex">\(n\)</span> noncoherently integrated pulses, in dB:</p>
 <div class="arithmatex">\[
-SNR_{req} \approx \ln\left(\frac{1}{P_{fa}}\right) + \ln\left(\frac{1}{1-P_d}\right)
+SNR_{req} \approx -5 \log_{10} n + \left(6.2 + \frac{4.54}{\sqrt{n + 0.44}}\right)
+\log_{10}\left(A + 0.12AB + 1.7B\right)
 \]</div>
-<p>More accurate:</p>
+<div class="arithmatex">\[
+A = \ln\frac{0.62}{P_{fa}}, \qquad B = \ln\frac{P_d}{1 - P_d}
+\]</div>
+<p>Exact single-pulse values, which Albersheim's equation matches to within 0.15 dB:</p>
 <table>
 <thead>
 <tr>
@@ -3132,18 +3169,18 @@ SNR_{req} \approx \ln\left(\frac{1}{P_{fa}}\right) + \ln\left(\frac{1}{1-P_d}\ri
 <tbody>
 <tr>
 <td>0.5</td>
-<td>10.8 dB</td>
-<td>12.6 dB</td>
+<td>11.2 dB</td>
+<td>13.1 dB</td>
 </tr>
 <tr>
 <td>0.9</td>
-<td>13.1 dB</td>
-<td>14.9 dB</td>
+<td>13.2 dB</td>
+<td>14.7 dB</td>
 </tr>
 <tr>
 <td>0.99</td>
-<td>16.4 dB</td>
-<td>18.2 dB</td>
+<td>14.5 dB</td>
+<td>15.8 dB</td>
 </tr>
 </tbody>
 </table>
@@ -3229,7 +3266,7 @@ R_{max}^4 \propto PA
 - TX power: 10 W/element, 256 elements → 2560 W peak
 - Target RCS: 1 m²
 - Range: 100 km
-- Noise temp: 400 K
+- System noise temp: 400 K
 - Losses: 4 dB (<span class="arithmatex">\(L_s\)</span> = 2.51)
 - Pulse width: 10 μs → <span class="arithmatex">\(B_n\)</span> ≈ 100 kHz</p>
 <p><strong>Calculate:</strong></p>
@@ -3252,32 +3289,33 @@ $$
 (4\pi)^3 R^4 k T_s B_n L_s = 1984 \times 10^{20} \times 1.38 \times 10^{-23} \times 400 \times 10^5 \times 2.51
 $$
 $$
-= 2.74 \times 10^6
+= 2.75 \times 10^8
 $$</p>
 </li>
 <li>
 <p><strong>SNR (single pulse):</strong>
 $$
-SNR = \frac{2.3 \times 10^6}{2.74 \times 10^6} = 0.84 = -0.75 \text{ dB}
+SNR = \frac{2.3 \times 10^6}{2.75 \times 10^8} = 0.0084 = -20.8 \text{ dB}
 $$</p>
 </li>
 <li>
 <p><strong>With 10-pulse coherent integration:</strong>
 $$
-SNR_{10} = -0.75 + 10 = 9.25 \text{ dB}
+SNR_{10} = -20.8 + 10 = -10.8 \text{ dB}
 $$</p>
 </li>
 <li>
-<p><strong>Required SNR</strong> for <span class="arithmatex">\(P_d\)</span> = 0.9, <span class="arithmatex">\(P_{fa}\)</span> = 10⁻⁶, SW1 ≈ 17 dB</p>
+<p><strong>Required SNR</strong> for <span class="arithmatex">\(P_d\)</span> = 0.9, <span class="arithmatex">\(P_{fa}\)</span> = 10⁻⁶, SW1 = 21.1 dB</p>
 </li>
 <li>
 <p><strong>SNR Margin:</strong>
 $$
-M = 9.25 - 17 = -7.75 \text{ dB} \quad \text{(insufficient)}
+M = -10.8 - 21.1 = -31.9 \text{ dB} \quad \text{(insufficient)}
 $$</p>
 </li>
 </ol>
-<p>Need more power, more elements, or shorter range.</p>
+<p>Need more power, more elements, or shorter range. At <span class="arithmatex">\(R^{-4}\)</span>, the margin reaches
+zero near 16 km.</p>
 <h2 id="range-dependencies">Range Dependencies<a class="headerlink" href="#range-dependencies" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3309,6 +3347,7 @@ $$</p>
 <ul>
 <li><a href="../phased-arrays/">Phased Array Fundamentals</a></li>
 <li><a href="../link-budget-equations/">Link Budget Equations</a></li>
+<li><a href="../receive-gain-noise/">Receive Gain and Noise Figure</a></li>
 <li><a href="../../user-guide/radar-detection/">User Guide: Radar Detection</a></li>
 </ul>
 
@@ -3367,13 +3406,13 @@ $$</p>
         
         
           
-          <a href="../aperture-power-density/" class="md-footer__link md-footer__link--next" aria-label="Next: Aperture Power Density">
+          <a href="../receive-gain-noise/" class="md-footer__link md-footer__link--next" aria-label="Next: Receive Gain and Noise Figure">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Aperture Power Density
+                Receive Gain and Noise Figure
               </div>
             </div>
             <div class="md-footer__button md-icon">

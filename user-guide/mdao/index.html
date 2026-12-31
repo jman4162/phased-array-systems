@@ -2201,6 +2201,8 @@
       
         
       
+        
+      
     
     
     
@@ -2328,6 +2330,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -2713,8 +2743,7 @@ objectives into a weighted sum:</p>
 severity <code>must</code> enter as normalized inequality constraints handled by
 constraint domination; no penalty weight to tune. Mixed variable types
 (float/int/categorical) are handled natively.</p>
-<p>CLI: <code>pasys optimize config.yaml --objective eirp_dbw --method nsga2
---objective2 cost_usd:minimize -o pareto.parquet</code></p>
+<p>CLI: <code>pasys optimize config.yaml --objective eirp_dbw --method nsga2 --objective2 cost_usd:minimize -o pareto.parquet</code></p>
 <h2 id="constraint-aware-doe">Constraint-aware DOE<a class="headerlink" href="#constraint-aware-doe" title="Permanent link">&para;</a></h2>
 <p>Box sampling wastes points on architectures that fail construction (the
 sub-array divisibility rules). Rejection sampling keeps only buildable rows:</p>

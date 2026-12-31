@@ -2087,6 +2087,8 @@
       
         
       
+        
+      
     
     
     
@@ -2528,6 +2530,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -3181,12 +3211,14 @@ T_{rx} = T_0(F - 1)
 <ul>
 <li><span class="arithmatex">\(T_0\)</span> = Reference temperature (290 K)</li>
 <li><span class="arithmatex">\(F\)</span> = Noise figure (linear)</li>
+<li><span class="arithmatex">\(T_{ant}\)</span> = Antenna noise temperature (K), the <code>rx_noise_temp_k</code> input</li>
 </ul>
+<p>For an active receive array, see <a href="../receive-gain-noise/">Receive Gain and Noise Figure</a>.</p>
 <h3 id="noise-figure">Noise Figure<a class="headerlink" href="#noise-figure" title="Permanent link">&para;</a></h3>
 <div class="arithmatex">\[
 F_{dB} = 10\log_{10}(F) = 10\log_{10}\left(1 + \frac{T_{rx}}{T_0}\right)
 \]</div>
-<p>Total noise power including noise figure:</p>
+<p>Total noise power including noise figure, for <span class="arithmatex">\(T_{ant} = T_0\)</span>:</p>
 <div class="arithmatex">\[
 N_{dBW} = 10\log_{10}(kT_0B) + NF_{dB}
 \]</div>
@@ -3196,7 +3228,7 @@ SNR = P_{rx} - N
 \]</div>
 <p>Expanding:</p>
 <div class="arithmatex">\[
-SNR = EIRP - L_{path} + G_{rx} - 10\log_{10}(kT_0B) - NF
+SNR = EIRP - L_{path} + G_{rx} - 10\log_{10}(kT_{sys}B)
 \]</div>
 <h2 id="link-margin">Link Margin<a class="headerlink" href="#link-margin" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -3217,7 +3249,7 @@ M = SNR - SNR_{required}
 - TX losses: 1.5 dB
 - RX antenna gain: 30 dBi
 - RX noise figure: 3 dB
-- RX noise temp: 290 K
+- RX antenna noise temp: 290 K
 - Bandwidth: 10 MHz
 - Required SNR: 10 dB
 - Atmospheric loss: 0.5 dB</p>
@@ -3316,7 +3348,7 @@ $$</p>
 </tr>
 <tr>
 <td>Lower NF</td>
-<td>+1 dB NF reduction = +1 dB SNR</td>
+<td>1 dB lower NF = +1 dB SNR with a 290 K antenna, more with a colder one (+2.3 dB from 2 dB to 1 dB NF at 60 K)</td>
 </tr>
 <tr>
 <td>Narrower BW</td>

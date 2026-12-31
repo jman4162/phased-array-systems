@@ -2376,6 +2376,8 @@
       
         
       
+        
+      
     
     
     
@@ -2503,6 +2505,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../theory/receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -3063,7 +3093,7 @@ for a point-to-point or satellite communications link.</p>
   <summary>Link Budget Equations</summary>
   <p>EIRP = P_tx_total + G_tx - L_tx
 P_rx = EIRP - L_path + G_rx
-N = 10<em>log10(k</em>T*B) + NF
+N = 10<em>log10(k</em>T_sys<em>B), T_sys = T_ant + 290</em>(F - 1)
 SNR = P_rx - N
 Margin = SNR - required_SNR</p>
 </details>
@@ -4132,8 +4162,10 @@ P_{rx} = EIRP - L_{path} + G_{rx}
 \]</div>
 <h3 id="noise-power">Noise Power<a class="headerlink" href="#noise-power" title="Permanent link">&para;</a></h3>
 <div class="arithmatex">\[
-N = 10 \log_{10}(kTB) + NF
+N = 10 \log_{10}(k T_{sys} B), \qquad T_{sys} = T_{ant} + T_0 (F - 1)
 \]</div>
+<p><span class="arithmatex">\(T_{ant}\)</span> is <code>rx_noise_temp_k</code>, <span class="arithmatex">\(T_0\)</span> is 290 K, and <span class="arithmatex">\(F\)</span> is the noise factor of the
+receive chain in <code>RFChainConfig</code>.</p>
 <h3 id="snr-and-margin">SNR and Margin<a class="headerlink" href="#snr-and-margin" title="Permanent link">&para;</a></h3>
 <div class="arithmatex">\[
 SNR = P_{rx} - N

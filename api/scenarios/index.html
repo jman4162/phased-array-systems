@@ -2338,6 +2338,8 @@
       
         
       
+        
+      
     
     
     
@@ -2465,6 +2467,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -3220,7 +3250,8 @@ satellite communications link budget calculation.</p>
             <td><code><span title="phased_array_systems.scenarios.comms.CommsLinkScenario.rx_noise_temp_k">rx_noise_temp_k</span></code></td>
             <td class="doc-attribute-details">
               <div class="doc-md-description">
-                <p>Receive system noise temperature (K)</p>
+                <p>Antenna noise temperature at the receiver (K); the
+receiver adds its own noise through RFChainConfig.noise_figure_db</p>
               </div>
               <p>
                   <span class="doc-attribute-annotation">
@@ -3475,7 +3506,8 @@ integration parameters, clutter environment, and propagation effects.</p>
             <td><code><span title="phased_array_systems.scenarios.radar.RadarDetectionScenario.rx_noise_temp_k">rx_noise_temp_k</span></code></td>
             <td class="doc-attribute-details">
               <div class="doc-md-description">
-                <p>Receiver noise temperature (K)</p>
+                <p>Antenna noise temperature (K); the receiver adds its
+own noise through RFChainConfig.noise_figure_db</p>
               </div>
               <p>
                   <span class="doc-attribute-annotation">

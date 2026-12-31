@@ -2418,6 +2418,8 @@
       
         
       
+        
+      
     
     
     
@@ -2545,6 +2547,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -3153,15 +3183,19 @@ EIRP = P_{tx} + G_{tx} - L_{tx}
 SNR = P_{rx} - N
 \]</div>
 <div class="arithmatex">\[
-N = 10 \log_{10}(kTB) + NF
+N = 10 \log_{10}(k T_{sys} B), \qquad T_{sys} = T_{ant} + T_0 (F - 1)
 \]</div>
 <p>Where:</p>
 <ul>
 <li><span class="arithmatex">\(k\)</span> = Boltzmann constant (1.38×10⁻²³ J/K)</li>
-<li><span class="arithmatex">\(T\)</span> = Noise temperature (K)</li>
+<li><span class="arithmatex">\(T_{ant}\)</span> = Antenna noise temperature (K), <code>rx_noise_temp_k</code></li>
+<li><span class="arithmatex">\(T_0\)</span> = 290 K</li>
+<li><span class="arithmatex">\(F\)</span> = Noise factor, <span class="arithmatex">\(10^{NF/10}\)</span></li>
 <li><span class="arithmatex">\(B\)</span> = Bandwidth (Hz)</li>
-<li><span class="arithmatex">\(NF\)</span> = Noise figure (dB)</li>
 </ul>
+<p>The far-end receiver takes its noise figure from the same <code>RFChainConfig</code> as the
+transmitting array: <code>noise_figure_db</code>, or in <code>evaluate_case</code> the cascade when
+<code>rx_stages</code> or <code>trm.rx_chain</code> is set.</p>
 <h2 id="basic-usage">Basic Usage<a class="headerlink" href="#basic-usage" title="Permanent link">&para;</a></h2>
 <h3 id="single-evaluation">Single Evaluation<a class="headerlink" href="#single-evaluation" title="Permanent link">&para;</a></h3>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">phased_array_systems.architecture</span><span class="w"> </span><span class="kn">import</span> <span class="n">Architecture</span><span class="p">,</span> <span class="n">ArrayConfig</span><span class="p">,</span> <span class="n">RFChainConfig</span>
@@ -3358,7 +3392,7 @@ G \approx 4\pi \cdot n_x d_x \cdot n_y d_y
 </span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>    <span class="n">range_m</span><span class="o">=</span><span class="mf">36000e3</span><span class="p">,</span>           <span class="c1"># GEO distance</span>
 </span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a>    <span class="n">required_snr_db</span><span class="o">=</span><span class="mf">8.0</span><span class="p">,</span>       <span class="c1"># QPSK</span>
 </span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>    <span class="n">rx_antenna_gain_db</span><span class="o">=</span><span class="mf">45.0</span><span class="p">,</span>   <span class="c1"># Large ground station</span>
-</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>    <span class="n">rx_noise_temp_k</span><span class="o">=</span><span class="mf">80.0</span><span class="p">,</span>      <span class="c1"># Cooled LNA</span>
+</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>    <span class="n">rx_noise_temp_k</span><span class="o">=</span><span class="mf">80.0</span><span class="p">,</span>      <span class="c1"># Antenna looking at the sky</span>
 </span><span id="__span-6-18"><a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a>    <span class="n">atmospheric_loss_db</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span>
 </span><span id="__span-6-19"><a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>    <span class="n">rain_loss_db</span><span class="o">=</span><span class="mf">5.0</span><span class="p">,</span>          <span class="c1"># Heavy rain margin</span>
 </span><span id="__span-6-20"><a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="p">)</span>

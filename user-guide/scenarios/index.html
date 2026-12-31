@@ -2401,6 +2401,8 @@
       
         
       
+        
+      
     
     
     
@@ -2528,6 +2530,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -3160,7 +3190,7 @@
 <td><code>rx_noise_temp_k</code></td>
 <td>float</td>
 <td><code>290.0</code></td>
-<td>RX noise temperature (K)</td>
+<td>RX antenna noise temperature (K); the receiver adds the noise figure of the architecture's <code>RFChainConfig</code></td>
 </tr>
 <tr>
 <td><code>path_loss_model</code></td>
@@ -3199,7 +3229,7 @@
 </span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">required_snr_db</span><span class="o">=</span><span class="mf">12.0</span><span class="p">,</span>      <span class="c1"># 12 dB for 16-QAM</span>
 </span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">scan_angle_deg</span><span class="o">=</span><span class="mf">15.0</span><span class="p">,</span>       <span class="c1"># 15° off boresight</span>
 </span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rx_antenna_gain_db</span><span class="o">=</span><span class="mf">30.0</span><span class="p">,</span>   <span class="c1"># 30 dBi receive antenna</span>
-</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rx_noise_temp_k</span><span class="o">=</span><span class="mf">300.0</span><span class="p">,</span>     <span class="c1"># System noise temperature</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rx_noise_temp_k</span><span class="o">=</span><span class="mf">300.0</span><span class="p">,</span>     <span class="c1"># Antenna noise temperature</span>
 </span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">atmospheric_loss_db</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span>   <span class="c1"># Atmospheric absorption</span>
 </span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">rain_loss_db</span><span class="o">=</span><span class="mf">3.0</span><span class="p">,</span>          <span class="c1"># Rain fade margin</span>
 </span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">)</span>
@@ -3213,7 +3243,7 @@
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">required_snr_db</span><span class="o">=</span><span class="mf">8.0</span><span class="p">,</span>       <span class="c1"># QPSK</span>
 </span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="n">scan_angle_deg</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>        <span class="c1"># Boresight</span>
 </span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    <span class="n">rx_antenna_gain_db</span><span class="o">=</span><span class="mf">40.0</span><span class="p">,</span>   <span class="c1"># Large ground station</span>
-</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">rx_noise_temp_k</span><span class="o">=</span><span class="mf">100.0</span><span class="p">,</span>     <span class="c1"># Cooled LNA</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">rx_noise_temp_k</span><span class="o">=</span><span class="mf">100.0</span><span class="p">,</span>     <span class="c1"># Antenna sees sky, some ground</span>
 </span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>    <span class="n">atmospheric_loss_db</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span>
 </span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="n">rain_loss_db</span><span class="o">=</span><span class="mf">5.0</span><span class="p">,</span>          <span class="c1"># High rain margin</span>
 </span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="p">)</span>
@@ -3333,7 +3363,7 @@ L_{FSPL} = 20 \log_{10}(4\pi d f / c)
 <td><code>rx_noise_temp_k</code></td>
 <td>float</td>
 <td><code>290.0</code></td>
-<td>Receiver noise temperature (K)</td>
+<td>Antenna noise temperature (K); the receiver adds <code>noise_figure_db</code></td>
 </tr>
 </tbody>
 </table>

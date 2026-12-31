@@ -2473,6 +2473,8 @@
       
         
       
+        
+      
     
     
     
@@ -2600,6 +2602,34 @@
     
   
     Radar Equation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/receive-gain-noise/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Receive Gain and Noise Figure
   
 
     
@@ -3537,9 +3567,15 @@ because those stages may follow a passive feed or continue past it into a shared
 receiver. Set <code>feed_behind_amplifiers=True</code> only if every stage sits ahead of
 the feed. If the chain continues past the feed, put the feed in <code>rx_stages</code>
 where it belongs and set <code>feed_loss_db=0</code>.</p>
-<p>Put losses between the amplifiers and the radiators, such as a circulator, in
-<code>system_loss_db</code>. Do not list the feed in <code>rx_chain</code> or <code>rx_stages</code> and in
-<code>feed_loss_db</code> as well.</p>
+<p>A loss between the amplifiers and the radiators, such as a circulator, affects
+both paths. Put its transmit loss in <code>system_loss_db</code>, and make its receive loss
+the first entry of <code>rx_chain</code> or <code>rx_stages</code>, with gain -L dB and noise figure
+L dB. <code>system_loss_db</code> attenuates the signal but adds no noise, which reads
+optimistic for an antenna colder than 290 K. Do not list the feed in <code>rx_chain</code>
+or <code>rx_stages</code> and in <code>feed_loss_db</code> as well.</p>
+<p><code>rx_stages</code> describes one element channel, so leave out the combining gain of the
+array. A stage with a negative noise figure is rejected. See
+<a href="../../theory/receive-gain-noise/">Receive Gain and Noise Figure</a>.</p>
 <h2 id="costconfig">CostConfig<a class="headerlink" href="#costconfig" title="Permanent link">&para;</a></h2>
 <p>The <code>CostConfig</code> class defines cost model parameters.</p>
 <h3 id="parameters_2">Parameters<a class="headerlink" href="#parameters_2" title="Permanent link">&para;</a></h3>
