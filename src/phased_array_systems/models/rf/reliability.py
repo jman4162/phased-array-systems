@@ -17,7 +17,6 @@ Key Concepts:
 References:
     - MIL-HDBK-217F: Reliability Prediction of Electronic Equipment
     - Brookner, E. "Practical Phased Array Antenna Systems"
-    - Your PowerPoint: Section on AESA reliability considerations
 """
 
 from __future__ import annotations
@@ -220,7 +219,8 @@ def availability(
     Availability = MTBF / (MTBF + MTTR)
 
     Args:
-        trm_mtbf_hours: Mean time between failures
+        trm_mtbf_hours: Mean time between failures of the unit being repaired,
+            a module or a whole array (hours)
         mttr_hours: Mean time to repair
 
     Returns:
@@ -483,8 +483,9 @@ def analyze_array_reliability(
     # Expected failures at end of mission
     exp_fail = expected_failures(n_elements, calculated_trm_mtbf, spec.mission_hours)
 
-    # Availability
-    avail = availability(calculated_trm_mtbf, spec.mttr_hours)
+    # Availability of the array, which is down once more than max_fail modules
+    # have failed and is then restored in one repair
+    avail = availability(arr_mtbf, spec.mttr_hours)
 
     # Probability of meeting spec at end of mission
     probs = prob_failed_elements(n_elements, calculated_trm_mtbf, spec.mission_hours)

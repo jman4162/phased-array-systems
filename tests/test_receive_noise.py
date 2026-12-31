@@ -134,7 +134,7 @@ class TestDetectionRangeHelper:
             rcs_dbsm=0.0,
             noise_temp_k=antenna_temp_k,
             bandwidth_hz=1e6,
-            noise_figure_db=nf_db,
+            noise_figure_db=nf_db + 1.0,  # a passive 1 dB feed ahead of the receiver
             system_loss_db=3.0,
             snr_required_db=m["snr_required_db"],
         )

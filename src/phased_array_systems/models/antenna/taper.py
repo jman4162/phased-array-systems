@@ -16,7 +16,6 @@ Key Concepts:
 References:
     - Balanis, C. "Antenna Theory: Analysis and Design"
     - Mailloux, R.J. "Phased Array Antenna Handbook"
-    - Your PowerPoint: Section on amplitude tapering
 """
 
 from __future__ import annotations

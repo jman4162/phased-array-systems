@@ -6,6 +6,8 @@ import math
 from functools import lru_cache
 from typing import Any
 
+from scipy.optimize import brentq
+
 from phased_array_systems.architecture import Architecture
 from phased_array_systems.constants import C_LIGHT, K_B, W_TO_DBW
 from phased_array_systems.models.radar.cfar import cfar_loss_db
@@ -27,6 +29,7 @@ from phased_array_systems.models.radar.propagation import (
 from phased_array_systems.models.radar.propagation import (
     grazing_angle_deg as compute_grazing_angle,
 )
+from phased_array_systems.models.rf.cascade import system_noise_temperature
 from phased_array_systems.scenarios import RadarDetectionScenario
 from phased_array_systems.types import MetricsDict
 
@@ -48,6 +51,91 @@ def _required_snr(pd: float, pfa: float, swerling: int, n_pulses: int) -> float:
     )
 
 
+def _propagation_losses(
+    scenario: RadarDetectionScenario, range_m: float
+) -> tuple[float, float, float]:
+    """Grazing angle (deg) and two-way gas and rain losses (dB) at a range."""
+    if scenario.grazing_angle_deg is not None:
+        grazing_angle = scenario.grazing_angle_deg
+    else:
+        grazing_angle = compute_grazing_angle(
+            range_m,
+            scenario.antenna_height_m,
+            scenario.target_height_m,
+        )
+        grazing_angle = max(0.5, min(90.0, grazing_angle))
+
+    atmos_loss = 0.0
+    if scenario.include_atmos_loss:
+        atmos_loss = atmospheric_loss_db(
+            scenario.freq_hz,
+            range_m,
+            elevation_deg=grazing_angle,
+            temperature_c=scenario.temperature_c,
+            humidity_pct=scenario.humidity_pct,
+        )
+
+    rain_loss = 0.0
+    if scenario.rain_rate_mm_hr > 0:
+        rain_loss = rain_attenuation_db(scenario.freq_hz, range_m, scenario.rain_rate_mm_hr)
+
+    return grazing_angle, atmos_loss, rain_loss
+
+
+# Fastest growth of propagation loss at any range, relative to the first metre. Gas
+# loss never exceeds 1. Rain reaches 1.9 near 15 km, where the ITU-R P.530 path
+# factor changes quickest.
+_MAX_LOSS_GROWTH = 2.5
+
+
+def _zero_margin_range_m(
+    scenario: RadarDetectionScenario, snr_margin_db: float, propagation_loss_db: float
+) -> float:
+    """Nearest range at which a noise-limited margin reaches zero (m).
+
+    The margin is 40 log10(R_free / R) less the propagation loss at R, where
+    R_free is the range without that loss. Modeled gas loss can fall at long
+    range, because the computed grazing angle rises there, so the margin may
+    cross zero more than once. The search starts from R_free and not from
+    scenario.range_m, so the answer does not depend on where the case is
+    evaluated. It works in log10(R) because the loss can reach thousands of dB.
+
+    The growth of the loss is bounded (_MAX_LOSS_GROWTH), so the margin in hand
+    sets how far the search can move without passing a crossing. Steps stop
+    shrinking at 0.05% in range, so a dip that only just reaches zero, by a few
+    hundredths of a dB, can still be passed.
+    """
+    farthest = math.log10(scenario.range_m) + (snr_margin_db + propagation_loss_db) / 40.0
+    if propagation_loss_db == 0.0:
+        return float(10.0**farthest)
+
+    def loss_db(log_range: float) -> float:
+        _, atmos_loss, rain_loss = _propagation_losses(scenario, 10.0**log_range)
+        return atmos_loss + rain_loss
+
+    def margin_db(log_range: float) -> float:
+        return 40.0 * (farthest - log_range) - loss_db(log_range)
+
+    min_step, max_step = 0.0002, 0.05
+    loss_db_per_m = loss_db(0.0)
+    # Loss averaged over the path is never above its first-metre rate. Start where
+    # that rate would still leave margin.
+    low = farthest
+    while 40.0 * (farthest - low) <= loss_db_per_m * 10.0**low:
+        low -= max_step
+    # Walk outward to the first crossing. There is one by R_free, where all of
+    # the margin is gone and only the loss is left.
+    margin = margin_db(low)
+    while True:
+        growth_db_per_m = _MAX_LOSS_GROWTH * loss_db_per_m
+        steepest = 40.0 + math.log(10.0) * growth_db_per_m * 10.0 ** (low + max_step)
+        high = min(low + min(max(margin / steepest, min_step), max_step), farthest)
+        margin = margin_db(high)
+        if margin <= 0.0 or high >= farthest:
+            return float(10.0 ** brentq(margin_db, low, high, xtol=1e-12))
+        low = high
+
+
 class RadarModel:
     """Radar range equation calculator.
 
@@ -64,8 +152,11 @@ class RadarModel:
         λ = Wavelength (m)
         σ = Target radar cross section (m^2)
         R = Range to target (m)
-        L_sys = System losses
-        N = Noise power = k*T_sys*B, T_sys = T_ant + 290*(F - 1)
+        L_sys = System losses: system_loss_db, plus the one-way transmit loss
+            of a passive feed
+        N = Noise power = k*T_sys*B, T_sys = T_ant + 290*(L_feed*F - 1) at the
+            antenna terminals, where L_feed is the one-way receive loss of a
+            passive feed (1 if there is none)
 
     Attributes:
         name: Model block name for identification
@@ -104,6 +195,12 @@ class RadarModel:
                 - target_rcs_m2: Target RCS (m^2)
                 - range_m: Target range (m)
                 - noise_power_dbw: Noise power (dBW)
+                - noise_temp_system_k: System noise temperature at the antenna
+                  terminals (K), including a passive feed
+                - noise_figure_used_db: Receiver noise figure (dB), without a
+                  passive feed
+                - system_loss_db: Losses taken from the signal (dB), including
+                  the transmit loss of a passive feed
                 - snr_single_pulse_db: Single-pulse SNR (dB)
                 - integration_gain_db: Integration gain (dB)
                 - snr_integrated_db: Integrated SNR (dB)
@@ -166,10 +263,14 @@ class RadarModel:
         # Range resolution
         range_resolution_m = scenario.range_resolution_m
 
-        # System losses. A feed network already counted in the RX cascade (it
-        # sits behind the element amplifiers) must not be charged again.
+        # System losses. A passive feed is crossed on transmit, charged here, and
+        # again on receive, charged in the system temperature below. A feed
+        # already counted in the RX cascade (it sits behind the element
+        # amplifiers) must not be charged again, and one that drives the element
+        # PAs takes nothing from the power they radiate.
         feed_loss_db = 0.0 if context.get("feed_loss_in_cascade") else arch.rf.feed_loss_db
-        system_loss_db = feed_loss_db + arch.rf.system_loss_db
+        tx_feed_loss_db = 0.0 if arch.feed_drives_element_pas else feed_loss_db
+        system_loss_db = tx_feed_loss_db + arch.rf.system_loss_db
 
         # Target RCS
         rcs_dbsm = scenario.target_rcs_dbsm
@@ -179,48 +280,19 @@ class RadarModel:
         range_m = scenario.range_m
         range_db = 10 * math.log10(range_m)
 
-        # Compute grazing angle if not specified
-        if scenario.grazing_angle_deg is not None:
-            grazing_angle = scenario.grazing_angle_deg
-        else:
-            grazing_angle = compute_grazing_angle(
-                range_m,
-                scenario.antenna_height_m,
-                scenario.target_height_m,
-            )
-            grazing_angle = max(0.5, min(90.0, grazing_angle))
-
-        # Propagation losses
-        atmos_loss = 0.0
-        rain_loss = 0.0
-
-        if scenario.include_atmos_loss:
-            atmos_loss = atmospheric_loss_db(
-                scenario.freq_hz,
-                range_m,
-                elevation_deg=grazing_angle,
-                temperature_c=scenario.temperature_c,
-                humidity_pct=scenario.humidity_pct,
-            )
-
-        if scenario.rain_rate_mm_hr > 0:
-            rain_loss = rain_attenuation_db(
-                scenario.freq_hz,
-                range_m,
-                scenario.rain_rate_mm_hr,
-            )
-
-        # Total propagation loss
+        # Grazing angle and propagation losses
+        grazing_angle, atmos_loss, rain_loss = _propagation_losses(scenario, range_m)
         propagation_loss_db = atmos_loss + rain_loss
 
         # Noise convention: rx_noise_temp_k is the ANTENNA temperature.
-        # T_sys = T_ant + T0*(F-1), N = k*T_sys*B. Cascaded NF from context
-        # (RF cascade model) wins over the flat arch.rf value, matching the
-        # comms link budget.
+        # T_sys = T_ant + T0*(L_feed*F - 1) at the antenna terminals, where g_ant_db
+        # is defined, and N = k*T_sys*B. Cascaded NF from context (RF cascade
+        # model) wins over the flat arch.rf value, matching the comms link budget.
         nf_raw = context.get("cascade_nf_db", arch.rf.noise_figure_db)
         nf_db = float(nf_raw) if isinstance(nf_raw, (int, float)) else arch.rf.noise_figure_db
-        noise_factor = 10.0 ** (nf_db / 10.0)
-        t_sys_k = scenario.rx_noise_temp_k + 290.0 * (noise_factor - 1.0)
+        t_sys_k = system_noise_temperature(
+            scenario.rx_noise_temp_k, nf_db, line_loss_db=feed_loss_db
+        )["system_temp_k"]
         noise_power_dbw = W_TO_DBW(K_B * t_sys_k * scenario.bandwidth_hz)
 
         # Radar equation constant: (4π)^3 in dB
@@ -506,11 +578,17 @@ class RadarModel:
             integration=scenario.integration_type,
         )
 
-        # Detection range (range where margin = 0)
-        # From radar equation: R^4 proportional to SNR
-        # R_det / R = (SNR_integrated / SNR_required)^(1/4)
-        # In dB: R_det = R * 10^(margin_dB / 40)
-        detection_range_m = range_m * 10 ** (snr_margin_db / 40) if snr_margin_db > -40 else 0.0
+        # Detection range (range where margin = 0). Against noise, solve with the
+        # losses that depend on range. Against clutter the margin does not follow
+        # R^4, since the resolution cell and the clutter return change with range
+        # too, so scaling by R^4 is an estimate. A target the canceller has
+        # removed is not detected at any range.
+        if scenario.clutter_type == "none":
+            detection_range_m = _zero_margin_range_m(scenario, snr_margin_db, propagation_loss_db)
+        elif mti_metrics.get("mti_target_nulled"):
+            detection_range_m = 0.0
+        else:
+            detection_range_m = range_m * 10 ** (snr_margin_db / 40)
 
         metrics: MetricsDict = {
             # Power

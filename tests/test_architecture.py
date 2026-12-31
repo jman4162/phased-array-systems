@@ -109,19 +109,11 @@ class TestSubarrayConstraints:
         assert config.n_subarrays_y == 4
         assert config.n_subarrays == 16
 
-    def test_non_rectangular_skips_constraint(self):
-        """Test that non-rectangular geometries skip constraint validation."""
-        # This would fail for rectangular with constraint enforced
-        config = ArrayConfig(
-            nx=10,
-            ny=12,
-            geometry="circular",
-            max_subarray_nx=8,
-            max_subarray_ny=8,
-            enforce_subarray_constraint=True,
-        )
-        assert config.nx == 10
-        assert config.ny == 12
+    @pytest.mark.parametrize("geometry", ["circular", "triangular"])
+    def test_geometry_without_a_model_is_rejected(self, geometry):
+        """These were accepted and evaluated as a rectangular array."""
+        with pytest.raises(ValidationError, match="only 'rectangular'"):
+            ArrayConfig(nx=16, ny=16, geometry=geometry)
 
     def test_valid_power_of_two_sizes(self):
         """Test various valid power-of-two array sizes."""
@@ -148,6 +140,11 @@ class TestRFChainConfig:
         assert config.noise_figure_db == 3.0
         assert config.n_tx_beams == 1
         assert config.feed_loss_db == 1.0
+
+    def test_more_than_one_tx_beam_is_rejected(self):
+        """No model splits power or aperture between beams, so 4 beams scored as 1."""
+        with pytest.raises(ValidationError, match="n_tx_beams"):
+            RFChainConfig(tx_power_w_per_elem=1.0, n_tx_beams=4)
 
     def test_invalid_efficiency(self):
         with pytest.raises(ValidationError):

@@ -84,6 +84,61 @@ class TestDefaultArchitectureBuilder:
         assert arch.reliability is not None
         assert arch.reliability.mttr_hours == 4.0
 
+    def test_passes_module_and_cooling_keys(self):
+        case = {
+            "array.nx": 8,
+            "array.ny": 8,
+            "rf.tx_power_w_per_elem": 1.0,
+            "trm.technology": "gan",
+            "trm.rx_chain": [{"name": "lna", "gain_db": 25.0}],
+            "cooling.cooling_class": "liquid_cold_plate",
+        }
+
+        arch = default_architecture_builder(case)
+
+        assert arch.trm is not None
+        assert arch.trm.technology == "gan"
+        assert arch.rf.rx_stages[0]["name"] == "lna"
+        assert arch.cooling is not None
+        assert arch.cooling.cooling_class == "liquid_cold_plate"
+
+    def test_a_table_can_mix_rows_with_and_without_a_module(self):
+        """pandas fills the cells a row does not have with NaN."""
+        plain = {"array.nx": 8, "array.ny": 8, "rf.tx_power_w_per_elem": 1.0}
+        module = {
+            **plain,
+            "trm.technology": "gan",
+            "trm.rx_chain": [{"name": "lna", "gain_db": 25.0}],
+            "cooling.cooling_class": "forced_air",
+        }
+        cases = pd.DataFrame([{"case_id": "a", **module}, {"case_id": "b", **plain}])
+        scenario = CommsLinkScenario(
+            freq_hz=10e9, bandwidth_hz=10e6, range_m=100e3, required_snr_db=10.0
+        )
+        results = run_batch_simple(cases, scenario).set_index("case_id")
+        assert results["snr_rx_db"].notna().all()
+
+        alone = run_batch_simple(pd.DataFrame([{"case_id": "b", **plain}]), scenario)
+        assert results.loc["b", "snr_rx_db"] == alone.loc[0, "snr_rx_db"]
+        built = default_architecture_builder(cases.iloc[1].to_dict())
+        assert built.trm is None
+        assert built.cooling is None
+
+    def test_doe_over_technology(self):
+        """A DOE sweeping trm.technology must change the receiver noise figure."""
+        doe = generate_doe_from_dict(
+            {"trm.technology": ["gaas", "gan", "cmos"]}, method="grid", n_samples=3
+        )
+        doe["array.nx"] = 8
+        doe["array.ny"] = 8
+        doe["rf.tx_power_w_per_elem"] = 1.0
+        doe["trm.rx_chain"] = [[{"name": "lna", "gain_db": 25.0}]] * len(doe)
+        scenario = CommsLinkScenario(
+            freq_hz=10e9, bandwidth_hz=10e6, range_m=100e3, required_snr_db=10.0
+        )
+        results = run_batch_simple(doe, scenario)
+        assert results["cascade_nf_db"].nunique() == 3
+
     def test_doe_over_digital_variables(self):
         """A DOE sweeping digital.* must produce varying digital metrics."""
         doe = generate_doe_from_dict(

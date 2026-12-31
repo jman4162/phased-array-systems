@@ -20,6 +20,7 @@ closed-form identities.
 | Radar range equation | Independent hand assembly | Full `RadarModel` vs Pt·G²λ²σ/((4π)³R⁴LkT_sysB); R⁻⁴ and σ scaling laws | 1e-6 dB |
 | System noise temperature | T_sys = T_ant + T₀(F−1) | Identity with kTB+NF at 290 K; satcom case T_ant=60 K, NF=1 dB → T_sys=135.1 K | exact |
 | Noise temperature with line loss | Friis; SNR invariance | Equals T_ant + (L−1)T_line + L·T_rx; same SNR at the antenna and receiver planes; NF equals the Friis cascade of line and receiver | exact |
+| Detection range | Its own definition | `snr_margin_db` is 0 when evaluated again at `detection_range_m`, with rain and gas losses, 3 to 35 GHz | 1e-6 dB |
 | Detection range helper | `RadarModel` | `compute_detection_range` vs `detection_range_m` at T_ant = 60, 100, 290 and 600 K | 1e-9 |
 | Array equivalent channel | Holzman, IEEE Phased Array Symposium 2026; Gatti et al., IEEE TAP 2004 | Direct signal and noise powers for 200 random arrays with receiver and ADC, and at antenna temperatures from 20 to 600 K; hand cases 1.8, 1.125 and 25; Holzman Eq. 9; voltage simulation of a two-stage network, sharing no code | exact / 1% (simulation) |
 | Friis cascade | Pozar, *Microwave Engineering* | 3-stage textbook chain; stage contributions sum to 100% | exact |

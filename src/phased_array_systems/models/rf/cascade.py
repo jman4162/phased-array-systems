@@ -17,7 +17,6 @@ Key Equations:
 References:
     - Friis, H.T. "Noise Figures of Radio Receivers", 1944
     - Pozar, D. "Microwave Engineering", 4th Edition
-    - Your PowerPoint: Section 6 - AESA Cascaded Performance
 """
 
 from __future__ import annotations
@@ -563,7 +562,11 @@ class RFStage:
 
     @property
     def op1db_dbm(self) -> float:
-        """Output P1dB."""
+        """Input P1dB plus gain: the uncompressed output level at the 1 dB point.
+
+        The delivered output is 1 dB lower. ``compression_check`` compares this
+        with uncompressed levels.
+        """
         return self.p1db_dbm + self.gain_db
 
 

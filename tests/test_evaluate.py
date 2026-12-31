@@ -424,6 +424,14 @@ class TestReliabilityIntegration:
         metrics = evaluate_case(arch, sample_scenario)
         assert "trm_mtbf_hours" not in metrics
 
+    def test_availability_is_that_of_the_array(self, reliability_architecture, sample_scenario):
+        """MTBF / (MTBF + MTTR) with the array's MTBF, not one module's."""
+        m = evaluate_case(reliability_architecture, sample_scenario)
+        mttr = reliability_architecture.reliability.mttr_hours
+        expected = m["array_mtbf_hours"] / (m["array_mtbf_hours"] + mttr)
+        assert m["array_availability"] == pytest.approx(expected, rel=1e-12)
+        assert m["array_mtbf_hours"] < m["trm_mtbf_hours"]
+
     def test_availability_between_0_and_1(self, reliability_architecture, sample_scenario):
         """Availability should be a valid fraction."""
         metrics = evaluate_case(reliability_architecture, sample_scenario)
@@ -809,7 +817,7 @@ class TestDACIntegration:
         )
 
     def test_bits_per_sample_uses_physical_bits(self):
-        """ENOB 11 -> 13 physical bits -> 26 bits/sample, not int(11)*2."""
+        """ENOB 11 -> 13 physical bits in each of I and Q, not int(11)."""
         arch = self._arch(adc_enob=11.0)
         assert arch.digital.adc_bits_physical == 13
         m = evaluate_case(arch, self._scenario())
@@ -818,6 +826,15 @@ class TestDACIntegration:
         arch_explicit = self._arch(adc_enob=11.0, adc_bits=13)
         m_explicit = evaluate_case(arch_explicit, self._scenario())
         assert m["bf_data_rate_gbps"] == m_explicit["bf_data_rate_gbps"]
+
+    def test_data_rate_hand_value(self):
+        """64 channels * 25 MS/s * 12 bits * 2 (I and Q) * 1.25 overhead = 48 Gbps."""
+        m = evaluate_case(
+            self._arch(adc_enob=10.0, adc_bits=12, dac_enob=10.0, dac_bits=12), self._scenario()
+        )
+        assert m["adc_sample_rate_hz"] == pytest.approx(25e6)
+        assert m["bf_data_rate_gbps"] == pytest.approx(64 * 25e6 * 12 * 2 * 1.25 / 1e9)
+        assert m["tx_bf_data_rate_gbps"] == pytest.approx(48.0)
 
     def test_explicit_adc_bits_override(self):
         m16 = evaluate_case(self._arch(adc_enob=11.0, adc_bits=16), self._scenario())

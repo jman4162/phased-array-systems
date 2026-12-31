@@ -48,11 +48,8 @@ The `ArrayConfig` class defines the antenna array geometry.
 
 ### Geometry Types
 
-Currently supported:
-
-- `"rectangular"` - Standard rectangular grid
-- `"circular"` - Circular aperture
-- `"triangular"` - Triangular lattice
+`"rectangular"` is the only geometry the models support. `"circular"` and
+`"triangular"` raise an error when the config loads.
 
 ### Example
 
@@ -123,8 +120,8 @@ The `RFChainConfig` class defines transmit and receive chain parameters.
 | `tx_power_w_per_elem` | float | Required | TX power per element (W) |
 | `pa_efficiency` | float | `0.3` | Power amplifier efficiency (0-1) |
 | `noise_figure_db` | float | `3.0` | Receiver noise figure (dB) |
-| `n_tx_beams` | int | `1` | Number of TX beams |
-| `feed_loss_db` | float | `1.0` | Feed network (beamformer) loss (dB); see [Feed Network Loss](#feed-network-loss) |
+| `n_tx_beams` | int | `1` | Number of TX beams. Only 1 is modeled |
+| `feed_loss_db` | float | `1.0` | One-way feed network (beamformer) loss (dB); see [Feed Network Loss](#feed-network-loss) |
 | `feed_behind_amplifiers` | bool or None | `None` | Whether the feed sits behind the element amplifiers; `None` decides from `trm` |
 | `system_loss_db` | float | `0.0` | Additional system losses (dB) |
 
@@ -164,14 +161,25 @@ What `feed_loss_db` costs depends on where the feed network sits.
 | Array | Radar SNR | Comms EIRP |
 |-------|-----------|------------|
 | T/R module at each element (`trm` with an `rx_chain`) | Feed is the last stage of the RX cascade, so its loss is divided by the gain ahead of it | Unchanged, because the feed is ahead of the PA |
-| Anything else | Reduced by the full loss, once | Reduced by the full loss |
+| Anything else (a passive feed between the amplifiers and the radiators) | Reduced on transmit by the loss, unless a `trm` has a `tx_chain`, and on receive by the loss and its noise | Reduced by the full loss |
 
 Behind a 25 dB LNA with a 3 dB noise figure, 3 dB of feed loss raises the noise
 figure by about 0.01 dB.
 
-Setting `rx_stages` yourself keeps the full charge, with or without a `trm`,
-because those stages may follow a passive feed or continue past it into a shared
-receiver. Set `feed_behind_amplifiers=True` only if every stage sits ahead of
+A radar crosses a passive feed twice. The transmit pass is in `system_loss_db` in
+the metrics. The receive pass is in `noise_temp_system_k`, as
+$T_{ant} + 290 (L F - 1)$ with $L$ the feed loss and $F$ the receiver noise factor.
+With a 290 K antenna, 1 dB of feed loss costs 2 dB of SNR. With a 60 K antenna and
+a 3 dB noise figure it costs 2.55 dB. The comms model has the feed on the transmit
+side only, because the far-end receiver has its own antenna.
+
+A `trm` with a `tx_chain` puts the feed ahead of the PAs. If it has no `rx_chain`,
+or you set `rx_stages` yourself, a radar is charged for the receive pass only. The
+comms model still takes the feed loss from EIRP in that case.
+
+Setting `rx_stages` yourself keeps the feed passive on receive, with or without a
+`trm`, because those stages may follow a passive feed or continue past it into a
+shared receiver. Set `feed_behind_amplifiers=True` only if every stage sits ahead of
 the feed. If the chain continues past the feed, put the feed in `rx_stages`
 where it belongs and set `feed_loss_db=0`.
 

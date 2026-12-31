@@ -218,8 +218,15 @@ def default_architecture_builder(case_row: dict) -> Architecture:
         Architecture object
     """
     # Filter out non-architecture keys
-    arch_prefixes = ("array.", "rf.", "cost.", "digital.", "reliability.")
+    arch_prefixes = ("array.", "rf.", "cost.", "digital.", "reliability.", "cooling.", "trm.")
     arch_keys = {k: v for k, v in case_row.items() if k.startswith(arch_prefixes) or k == "name"}
+    # In a table that mixes rows with and without a module, pandas fills the
+    # cells a row does not have with NaN: that row has no module or cooling class
+    arch_keys = {
+        k: v
+        for k, v in arch_keys.items()
+        if not (k.startswith(("cooling.", "trm.")) and pd.api.types.is_scalar(v) and pd.isna(v))
+    }
 
     return Architecture.from_flat(arch_keys)
 

@@ -75,11 +75,12 @@ class CommsLinkModel:
         if arch.rf.pa_op1db_dbm_per_elem is not None:
             from phased_array_systems.models.rf.cascade import rapp_compression_db
 
-            # The configured op1db is output-referred for a unity-drive
-            # bookkeeping chain, so compare delivered power directly.
+            # tx_power_per_elem_dbm is the output a linear PA would give. The
+            # delivered output is 1 dB below it at the 1 dB point, so that point
+            # is at OP1dB + 1 on the uncompressed scale.
             pa_compression_db = rapp_compression_db(
                 tx_power_per_elem_dbm,
-                arch.rf.pa_op1db_dbm_per_elem,
+                arch.rf.pa_op1db_dbm_per_elem + 1.0,
                 smoothness=arch.rf.pa_compression_smoothness,
             )
         tx_power_per_elem_dbw = tx_power_per_elem_dbm - 30.0 - pa_compression_db

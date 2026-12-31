@@ -220,7 +220,6 @@ Reduces Pareto set size while maintaining coverage.
 | Cost | Minimize | `cost_usd` |
 | EIRP | Maximize | `eirp_dbw` |
 | Power | Minimize | `prime_power_w` |
-| Mass | Minimize | `weight_kg` |
 | Link Margin | Maximize | `link_margin_db` |
 
 ### Typical Trade-offs

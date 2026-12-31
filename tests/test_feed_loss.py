@@ -2,7 +2,9 @@
 
 Behind the amplifiers of a T/R module, the beamformer's loss reaches the noise
 figure divided by the low-noise amplifier's gain, and it is spent before the
-power amplifier on transmit. Ahead of them it costs its full value.
+power amplifier on transmit. A passive feed ahead of them is crossed twice by a
+radar: it takes its loss from the transmitted power, and on receive it attenuates
+the echo and adds noise of its own.
 """
 
 import math
@@ -64,13 +66,94 @@ def test_other_system_losses_are_still_charged_in_full():
     assert lossy["system_loss_db"] == 2.0
 
 
+def passive_feed_cost_db(loss_db: float, antenna_temp_k: float, nf_db: float = 3.0) -> float:
+    """Two-way SNR cost of a passive feed at 290 K, by hand.
+
+    Transmit loses L. On receive the feed and receiver form one stage of noise
+    factor L*F at the antenna terminals: T_sys = T_ant + 290 (L F - 1).
+    """
+    loss, noise_factor = 10 ** (loss_db / 10), 10 ** (nf_db / 10)
+    with_feed = antenna_temp_k + 290.0 * (loss * noise_factor - 1.0)
+    without = antenna_temp_k + 290.0 * (noise_factor - 1.0)
+    return loss_db + 10 * math.log10(with_feed / without)
+
+
+@pytest.mark.parametrize("antenna_temp_k", [60.0, 290.0, 600.0])
 @pytest.mark.parametrize("rf", [{}, {"rx_stages": [LNA]}])
-def test_without_a_module_the_loss_is_charged_in_full(rf):
+def test_without_a_module_the_loss_is_charged_both_ways(rf, antenna_temp_k):
     """rx_stages alone does not say which side of the feed the amplifier is on."""
-    lossless = evaluate_case(arch(feed_loss_db=0.0, **rf), RADAR)
-    lossy = evaluate_case(arch(feed_loss_db=3.0, **rf), RADAR)
-    assert lossless["snr_single_pulse_db"] - lossy["snr_single_pulse_db"] == pytest.approx(3.0)
+    radar = RADAR.model_copy(update={"rx_noise_temp_k": antenna_temp_k})
+    lossless = evaluate_case(arch(feed_loss_db=0.0, **rf), radar)
+    lossy = evaluate_case(arch(feed_loss_db=3.0, **rf), radar)
+    cost = lossless["snr_single_pulse_db"] - lossy["snr_single_pulse_db"]
+    assert cost == pytest.approx(passive_feed_cost_db(3.0, antenna_temp_k))
+    # The receiver's own figure. The feed's noise is in the system temperature.
     assert lossy["noise_figure_used_db"] == pytest.approx(3.0)
+    assert lossy["system_loss_db"] == pytest.approx(3.0)
+
+
+PA = TRComponent(name="pa", gain_db=20.0)
+
+
+@pytest.mark.parametrize("antenna_temp_k", [60.0, 290.0])
+@pytest.mark.parametrize(
+    ("rf", "rx_chain"),
+    [
+        ({}, []),
+        ({"rx_stages": [LNA]}, []),
+        ({"rx_stages": [LNA]}, [TRComponent(name="lna", gain_db=20.0)]),
+    ],
+)
+def test_a_transmit_module_pays_for_the_feed_on_receive_only(rf, rx_chain, antenna_temp_k):
+    """The feed drives the PAs in tx_chain, so it takes nothing from their output.
+    Your own rx_stages leave its place on receive unknown, so it is passive there."""
+    radar = RADAR.model_copy(update={"rx_noise_temp_k": antenna_temp_k})
+    transmit = TRModuleConfig(tx_chain=[PA], rx_chain=rx_chain)
+    lossless = evaluate_case(arch(transmit, feed_loss_db=0.0, **rf), radar)
+    lossy = evaluate_case(arch(transmit, feed_loss_db=3.0, **rf), radar)
+    cost = lossless["snr_single_pulse_db"] - lossy["snr_single_pulse_db"]
+    assert cost == pytest.approx(passive_feed_cost_db(3.0, antenna_temp_k) - 3.0)
+    assert lossy["system_loss_db"] == 0.0
+
+    forced = evaluate_case(
+        arch(transmit, feed_loss_db=3.0, feed_behind_amplifiers=False, **rf), radar
+    )
+    assert lossy["snr_single_pulse_db"] - forced["snr_single_pulse_db"] == pytest.approx(3.0)
+
+
+def test_a_passive_feed_costs_twice_its_loss_at_290_k():
+    assert passive_feed_cost_db(1.0, 290.0) == pytest.approx(2.0)
+    assert passive_feed_cost_db(1.0, 60.0) == pytest.approx(2.55, abs=0.005)
+
+
+@pytest.mark.parametrize("antenna_temp_k", [60.0, 290.0, 600.0])
+def test_a_passive_feed_equals_a_transmit_loss_and_a_first_receive_stage(antenna_temp_k):
+    radar = RADAR.model_copy(update={"rx_noise_temp_k": antenna_temp_k})
+    one_field = evaluate_case(arch(feed_loss_db=2.0, rx_stages=[LNA]), radar)
+    spelled_out = evaluate_case(
+        arch(
+            feed_loss_db=0.0,
+            system_loss_db=2.0,
+            rx_stages=[{"name": "feed", "gain_db": -2.0, "nf_db": 2.0}, LNA],
+        ),
+        radar,
+    )
+    for key in ("snr_single_pulse_db", "noise_temp_system_k", "system_loss_db"):
+        assert one_field[key] == pytest.approx(spelled_out[key]), key
+
+
+def test_a_search_radar_pays_for_the_feed_both_ways_too():
+    radar = RADAR.model_copy(
+        update={
+            "search_az_extent_deg": 90.0,
+            "search_el_extent_deg": 30.0,
+            "search_frame_time_ms": 5000.0,
+        }
+    )
+    lossless = evaluate_case(arch(feed_loss_db=0.0), radar)
+    lossy = evaluate_case(arch(feed_loss_db=2.0), radar)
+    cost = lossless["power_aperture_margin_db"] - lossy["power_aperture_margin_db"]
+    assert cost == pytest.approx(passive_feed_cost_db(2.0, 290.0))
 
 
 def test_the_automatic_choice_can_be_overridden_both_ways():
@@ -100,7 +183,7 @@ def test_a_receiver_chain_that_replaces_the_modules_is_not_assumed_ahead_of_the_
     ]
     lossless = evaluate_case(arch(module(), feed_loss_db=0.0, rx_stages=receiver), RADAR)
     lossy = evaluate_case(arch(module(), feed_loss_db=10.0, rx_stages=receiver), RADAR)
-    assert lossless["snr_single_pulse_db"] - lossy["snr_single_pulse_db"] == pytest.approx(10.0)
+    assert lossless["snr_single_pulse_db"] - lossy["snr_single_pulse_db"] == pytest.approx(20.0)
 
 
 def test_feed_behind_amplifiers_needs_a_receive_chain():

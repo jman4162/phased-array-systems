@@ -86,7 +86,7 @@ class ModelBlock(Protocol):
 - RF Cascade: `cascade_nf_db`, `cascade_gain_db`, `cascade_iip3_dbm`, `cascade_oip3_dbm`, `cascade_ip1db_dbm`, `cascade_op1db_dbm` (when a stage states `p1db_dbm` below the 100 dBm ideal), `cascade_sfdr_db`, `cascade_mds_dbm`
 - Digital: `adc_enob`, `adc_snr_db`, `bf_data_rate_gbps`, `bf_compute_gops`, `processing_margin_db`, `fpga_utilization_pct`
 - Reliability: `trm_mtbf_hours`, `array_mtbf_hours`, `expected_failed_elements`, `array_availability`
-- SWaP-C: `prime_power_w`, `weight_kg`, `cost_usd`
+- SWaP-C: `prime_power_w`, `cost_usd`
 - Metadata: `meta.case_id`, `meta.runtime_s`, `meta.seed`, `meta.error`
 
 ### Data Flow

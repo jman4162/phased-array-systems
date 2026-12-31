@@ -9,6 +9,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A radar was charged once for a passive feed it crosses twice**
+  (`models/radar/equation.py`). `feed_loss_db` is now a one-way loss. The transmit
+  pass stays in `system_loss_db`, and the receive pass enters the system temperature
+  with its own noise, T_sys = T_ant + 290 (L F - 1). **Radar results change** for
+  every architecture with `feed_loss_db > 0`, which includes the 1 dB default, that
+  has no `trm`, or has its own `rx_stages`. At the default, SNR falls by
+  1 dB with a 290 K antenna and by 1.55 dB at 60 K with a 3 dB noise figure. A
+  `trm` with a `tx_chain`, and no `rx_chain` or with your own `rx_stages`, is charged
+  for the receive pass alone, because its feed drives the PAs; at 290 K its SNR is
+  unchanged.
+  `noise_temp_system_k` rises with it. Set `feed_loss_db=0` if the feed is already a
+  stage in `rx_stages`. T/R module arrays with the feed behind the amplifiers, and
+  the comms model, are unchanged.
+- **Digital beamformer data rates were twice the real rate** (`evaluate.py`). I and Q
+  were counted by the caller and again by `digital_beamformer_data_rate`.
+  `bf_data_rate_gbps` and `tx_bf_data_rate_gbps` are now half their earlier values:
+  64 channels at 25 MS/s and 12 bits need 48 Gbps with overhead, not 96.
+- **A PA filled in from the technology catalog almost never compressed**
+  (`models/rf/trm.py`). The catalog's output power was stored as an input P1dB, so a
+  45 dBm GaN PA with 20 dB of gain had an output P1dB of 64 dBm. It is now referred
+  to the input through the gain. `CommsLinkModel` also applied 1 dB of compression
+  when the commanded power equaled `pa_op1db_dbm_per_elem`, although OP1dB is the
+  output after that loss; there it now applies 0.68 dB. **Results change** for `trm`
+  architectures with a `technology` and a `pa` without its own `p1db_dbm` (EIRP
+  falls 0.62 dB for that GaN PA at 30 W per element), and for any comms case with
+  `pa_op1db_dbm_per_elem` set (EIRP rises by up to 1 dB, for a PA far into
+  compression).
+- **`array_availability` was the availability of one T/R module**
+  (`models/rf/reliability.py`). It now uses the MTBF of the array, which is down once
+  more modules have failed than the gain and sidelobe margins allow. **Values fall**:
+  a 1,024-element array with the default reliability settings goes from 0.9994 to
+  0.9952.
+- **Settings that no model used were accepted without notice**
+  (`architecture/config.py`). `geometry` other than `"rectangular"` was evaluated as a
+  rectangular array, and `n_tx_beams` above 1 scored the same as 1. Both now raise at
+  load.
+- **`detection_range_m` ignored that weather loss depends on range, and read 0 below
+  a -40 dB margin** (`models/radar/equation.py`). It scaled the margin by R^4 alone,
+  so the answer depended on the range evaluated: at 10 GHz in 25 mm/h rain one radar
+  read 11.5, 7.1 or 0 km from 20, 50 or 100 km. It is now the nearest range where the
+  margin is zero with the loss at that range, and reads 14.4 km from all three.
+  **Results change** with `include_atmos_loss` or `rain_rate_mm_hr` set and no
+  clutter, and wherever the margin was below -40 dB. With clutter the R^4 scaling
+  stays, as an estimate. A target in the MTI null still reads 0.
+- **`pyarrow` was not a declared dependency** (`pyproject.toml`). `pasys doe` writes
+  Parquet by default and failed without it after a plain install.
+- **DOE and Pareto runs dropped `trm.*` and `cooling.*` columns**
+  (`trades/runner.py`). `default_architecture_builder` now passes them through, so a
+  study can sweep `trm.technology`.
 - **`system_noise_temperature` mixed two reference planes** (`models/rf/cascade.py`).
   The antenna and receiver terms were referred to the receiver input and the line
   term to the antenna. All three are now referred to the antenna terminals,

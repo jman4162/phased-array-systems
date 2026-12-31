@@ -166,10 +166,12 @@ class TestRadarEquationCrossCheck:
         metrics = RadarModel().evaluate(arch, scenario, {"g_peak_db": g_db})
 
         # Independent assembly: SNR = Pt G^2 lambda^2 sigma /
-        #   ((4pi)^3 R^4 L k T_sys B), with L = feed + system losses
+        #   ((4pi)^3 R^4 L k T_sys B), with L = feed + system losses on
+        # transmit. On receive the 1 dB passive feed is in T_sys: feed and
+        # receiver together have a noise figure of 1 + 3 = 4 dB.
         pt_w = 10.0 * 256
         lam = C_LIGHT / 10e9
-        t_sys = 290.0 + 290.0 * (10 ** (3.0 / 10.0) - 1.0)
+        t_sys = 290.0 + 290.0 * (10 ** (4.0 / 10.0) - 1.0)
         g_lin = 10 ** (g_db / 10)
         snr_lin = (pt_w * g_lin * g_lin * lam**2 * 1.0) / (
             (4 * math.pi) ** 3 * (50e3) ** 4 * 10 ** (3.0 / 10.0) * K_B * t_sys * 1e6

@@ -68,7 +68,7 @@ def technology_defaults(technology: str) -> dict[str, float]:
 
     Returns midpoints of the catalog ranges for the fields the TRM hook
     fills: ``lna_nf_db``, ``lna_iip3_dbm`` where present, and
-    ``pa_p1db_dbm`` taken from the catalog's ``pa_class_dbm``. The PA class
+    ``pa_p1db_dbm``, an output level, from the catalog's ``pa_class_dbm``. The PA class
     is a saturated/optimization power class, so using it as P1dB is an
     optimistic upper bound — stated here once and in the generated docs.
     """

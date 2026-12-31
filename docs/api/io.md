@@ -140,7 +140,7 @@ export_results(results, "results.csv", format="csv")
 ```yaml
 architecture:
   array:
-    geometry: rectangular  # rectangular, circular, triangular
+    geometry: rectangular  # The only geometry modeled
     nx: 8                  # Required
     ny: 8                  # Required
     dx_lambda: 0.5         # Default: 0.5
@@ -154,7 +154,7 @@ architecture:
     tx_power_w_per_elem: 1.0  # Required
     pa_efficiency: 0.3        # Default: 0.3
     noise_figure_db: 3.0      # Default: 3.0
-    n_tx_beams: 1             # Default: 1
+    n_tx_beams: 1             # Default: 1, the only value modeled
     feed_loss_db: 1.0         # Default: 1.0
     feed_behind_amplifiers: null  # Default: null (decided from trm)
     system_loss_db: 0.0       # Default: 0.0
