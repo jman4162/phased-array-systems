@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `include_atmos_loss` or `rain_rate_mm_hr` set and no clutter, and wherever the
   margin was below -40 dB. With clutter the R^4 scaling stays, as an estimate. A
   target in the MTI null still reads 0.
+- **`pyarrow` was not a declared dependency** (`pyproject.toml`). `pasys doe` writes
+  Parquet by default and failed without it after a plain install.
 - **DOE and Pareto runs dropped `trm.*` and `cooling.*` columns**
   (`trades/runner.py`). `default_architecture_builder` now passes them through, so a
   study can sweep `trm.technology`.

@@ -105,7 +105,7 @@ def channelizer_output_rate(
     input_bandwidth_hz: float,
     n_channels: int,
     overlap_factor: float = 1.0,
-    bits_per_output: int = 32,  # Complex float
+    bits_per_output: int = 32,  # Single-precision float
 ) -> dict[str, float]:
     """Calculate polyphase channelizer output data rate.
 
@@ -116,7 +116,8 @@ def channelizer_output_rate(
         input_bandwidth_hz: Total input bandwidth
         n_channels: Number of output channels
         overlap_factor: Channel overlap (1.0 = no overlap, 2.0 = 50% overlap)
-        bits_per_output: Bits per output sample (32 for complex float)
+        bits_per_output: Bits in each of I and Q. The default 32 makes a 64-bit
+            single-precision complex sample
 
     Returns:
         Dictionary with:

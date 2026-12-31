@@ -17,7 +17,6 @@ Key Equations:
 References:
     - Friis, H.T. "Noise Figures of Radio Receivers", 1944
     - Pozar, D. "Microwave Engineering", 4th Edition
-    - Your PowerPoint: Section 6 - AESA Cascaded Performance
 """
 
 from __future__ import annotations

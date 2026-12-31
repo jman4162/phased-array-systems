@@ -17,7 +17,6 @@ Key Concepts:
 References:
     - MIL-HDBK-217F: Reliability Prediction of Electronic Equipment
     - Brookner, E. "Practical Phased Array Antenna Systems"
-    - Your PowerPoint: Section on AESA reliability considerations
 """
 
 from __future__ import annotations

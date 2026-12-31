@@ -43,6 +43,7 @@ dependencies = [
     "matplotlib>=3.7.0",
     "pandas>=2.0.0",
     "pyyaml>=6.0",
+    "pyarrow>=14.0",
 ]
 
 [project.optional-dependencies]
