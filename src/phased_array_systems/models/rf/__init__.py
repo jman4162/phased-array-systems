@@ -1,5 +1,6 @@
 """RF chain and cascaded performance models."""
 
+from phased_array_systems.models.rf.array_noise import array_equivalent_channel
 from phased_array_systems.models.rf.cascade import (
     RFStage,
     cascade_analysis,
@@ -37,6 +38,7 @@ __all__ = [
     "noise_figure_to_temp",
     "noise_temp_to_figure",
     "system_noise_temperature",
+    "array_equivalent_channel",
     # Gain
     "cascade_gain",
     "cascade_gain_db",

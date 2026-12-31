@@ -74,7 +74,7 @@ Where:
 - $\sigma$ = Target RCS (m²)
 - $R$ = Range (m)
 - $k$ = Boltzmann constant = 1.38×10⁻²³ J/K
-- $T_s$ = System noise temperature (K)
+- $T_s$ = System noise temperature (K), $T_{ant} + T_0(F - 1)$; see [Receive Gain and Noise Figure](receive-gain-noise.md)
 - $B_n$ = Noise bandwidth (Hz)
 - $L_s$ = System losses (linear)
 
@@ -126,13 +126,13 @@ $$
 SNR_{req} \approx \ln\left(\frac{1}{P_{fa}}\right) + \ln\left(\frac{1}{1-P_d}\right)
 $$
 
-More accurate:
+Exact single-pulse values for a non-fluctuating target, from `compute_snr_for_pd`:
 
 | $P_d$ | $P_{fa} = 10^{-6}$ | $P_{fa} = 10^{-9}$ |
 |-----------|------------------------|------------------------|
-| 0.5 | 10.8 dB | 12.6 dB |
-| 0.9 | 13.1 dB | 14.9 dB |
-| 0.99 | 16.4 dB | 18.2 dB |
+| 0.5 | 11.2 dB | 13.1 dB |
+| 0.9 | 13.2 dB | 14.7 dB |
+| 0.99 | 14.5 dB | 15.8 dB |
 
 ## Swerling Target Models
 
@@ -179,7 +179,7 @@ Trade-off: Higher power OR larger aperture.
 - TX power: 10 W/element, 256 elements → 2560 W peak
 - Target RCS: 1 m²
 - Range: 100 km
-- Noise temp: 400 K
+- System noise temp: 400 K
 - Losses: 4 dB ($L_s$ = 2.51)
 - Pulse width: 10 μs → $B_n$ ≈ 100 kHz
 
@@ -199,27 +199,28 @@ $$
 (4\pi)^3 R^4 k T_s B_n L_s = 1984 \times 10^{20} \times 1.38 \times 10^{-23} \times 400 \times 10^5 \times 2.51
 $$
 $$
-= 2.74 \times 10^6
+= 2.75 \times 10^8
 $$
 
 5. **SNR (single pulse):**
 $$
-SNR = \frac{2.3 \times 10^6}{2.74 \times 10^6} = 0.84 = -0.75 \text{ dB}
+SNR = \frac{2.3 \times 10^6}{2.75 \times 10^8} = 0.0084 = -20.8 \text{ dB}
 $$
 
 6. **With 10-pulse coherent integration:**
 $$
-SNR_{10} = -0.75 + 10 = 9.25 \text{ dB}
+SNR_{10} = -20.8 + 10 = -10.8 \text{ dB}
 $$
 
-7. **Required SNR** for $P_d$ = 0.9, $P_{fa}$ = 10⁻⁶, SW1 ≈ 17 dB
+7. **Required SNR** for $P_d$ = 0.9, $P_{fa}$ = 10⁻⁶, SW1 = 21.1 dB
 
 8. **SNR Margin:**
 $$
-M = 9.25 - 17 = -7.75 \text{ dB} \quad \text{(insufficient)}
+M = -10.8 - 21.1 = -31.9 \text{ dB} \quad \text{(insufficient)}
 $$
 
-Need more power, more elements, or shorter range.
+Need more power, more elements, or shorter range. At $R^{-4}$, the margin reaches
+zero near 16 km.
 
 ## Range Dependencies
 
@@ -234,4 +235,5 @@ Need more power, more elements, or shorter range.
 
 - [Phased Array Fundamentals](phased-arrays.md)
 - [Link Budget Equations](link-budget-equations.md)
+- [Receive Gain and Noise Figure](receive-gain-noise.md)
 - [User Guide: Radar Detection](../user-guide/radar-detection.md)

@@ -231,7 +231,7 @@ scenario = CommsLinkScenario(
     range_m=36000e3,           # GEO distance
     required_snr_db=8.0,       # QPSK
     rx_antenna_gain_db=45.0,   # Large ground station
-    rx_noise_temp_k=80.0,      # Cooled LNA
+    rx_noise_temp_k=80.0,      # Antenna looking at the sky
     atmospheric_loss_db=0.3,
     rain_loss_db=5.0,          # Heavy rain margin
 )

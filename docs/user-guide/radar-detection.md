@@ -28,7 +28,7 @@ Where:
 - $\sigma$ = Target radar cross section (m²)
 - $R$ = Target range (m)
 - $k$ = Boltzmann constant
-- $T_s$ = System noise temperature (K)
+- $T_s$ = System noise temperature (K), from `rx_noise_temp_k` (antenna) and the noise figure
 - $B_n$ = Noise bandwidth (Hz)
 - $L_s$ = System losses (linear)
 
@@ -208,7 +208,7 @@ max_range_m = compute_detection_range(
     g_ant_db=35.0,
     freq_hz=10e9,
     rcs_dbsm=0.0,
-    noise_temp_k=290.0,
+    noise_temp_k=290.0,    # Antenna temperature; the receiver adds noise_figure_db
     bandwidth_hz=1e6,
     noise_figure_db=4.0,
     system_loss_db=3.0,

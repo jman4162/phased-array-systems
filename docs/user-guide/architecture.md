@@ -179,6 +179,10 @@ Put losses between the amplifiers and the radiators, such as a circulator, in
 `system_loss_db`. Do not list the feed in `rx_chain` or `rx_stages` and in
 `feed_loss_db` as well.
 
+`rx_stages` describes one element channel, so leave out the combining gain of the
+array. A stage with a negative noise figure is rejected. See
+[Receive Gain and Noise Figure](../theory/receive-gain-noise.md).
+
 ## CostConfig
 
 The `CostConfig` class defines cost model parameters.

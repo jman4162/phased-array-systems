@@ -591,9 +591,10 @@ def compute_detection_range(
         g_ant_db: Antenna gain (dB)
         freq_hz: Operating frequency (Hz)
         rcs_dbsm: Target RCS (dBsm)
-        noise_temp_k: System noise temperature (K)
+        noise_temp_k: Antenna noise temperature T_ant (K); the receiver
+            contribution comes from noise_figure_db, as in RadarModel
         bandwidth_hz: Receiver bandwidth (Hz)
-        noise_figure_db: Receiver noise figure (dB)
+        noise_figure_db: Receiver noise figure (dB, referenced to 290 K)
         system_loss_db: Total system losses (dB)
         snr_required_db: Required SNR for detection (dB)
 
@@ -604,8 +605,8 @@ def compute_detection_range(
     pt_dbw = W_TO_DBW(peak_power_w)
     wavelength_m = C_LIGHT / freq_hz
     wavelength_db = 10 * math.log10(wavelength_m)
-    noise_power_w = K_B * noise_temp_k * bandwidth_hz
-    noise_power_dbw = W_TO_DBW(noise_power_w) + noise_figure_db
+    t_sys_k = noise_temp_k + 290.0 * (10.0 ** (noise_figure_db / 10.0) - 1.0)
+    noise_power_dbw = W_TO_DBW(K_B * t_sys_k * bandwidth_hz)
     radar_constant_db = 30 * math.log10(4 * math.pi)
 
     # Solve for range: 4*R_dB = Pt + 2*G + 2*λ_dB + σ - L - const - N - SNR_req

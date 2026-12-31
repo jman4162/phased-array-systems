@@ -140,7 +140,7 @@ Where:
 - $\sigma$ = Target RCS (m²)
 - $R$ = Target range (m)
 - $k$ = Boltzmann constant
-- $T_s$ = System noise temperature (K)
+- $T_s$ = System noise temperature (K), from `rx_noise_temp_k` (antenna) and the noise figure
 - $B_n$ = Noise bandwidth (Hz)
 - $L_s$ = System losses (linear)
 

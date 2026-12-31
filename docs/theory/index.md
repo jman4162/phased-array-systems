@@ -9,6 +9,7 @@ Background theory and equations for phased array systems.
 | [Phased Array Fundamentals](phased-arrays.md) | Array factor, gain, beamwidth |
 | [Link Budget Equations](link-budget-equations.md) | Communications link analysis |
 | [Radar Equation](radar-equation.md) | Radar range and detection |
+| [Receive Gain and Noise Figure](receive-gain-noise.md) | What belongs in antenna gain and what in noise figure |
 | [Pareto Optimization](pareto-optimization.md) | Multi-objective trade-offs |
 
 ## Quick Reference
