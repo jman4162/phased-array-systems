@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   falls 0.62 dB for that GaN PA at 30 W per element), and for any comms case with
   `pa_op1db_dbm_per_elem` set (EIRP rises by up to 1 dB, for a PA far into
   compression).
+- **`array_availability` was the availability of one T/R module**
+  (`models/rf/reliability.py`). It now uses the MTBF of the array, which is down once
+  more modules have failed than the gain and sidelobe margins allow. **Values fall**:
+  a 1,024-element array with the default reliability settings goes from 0.9994 to
+  0.9952.
 - **`system_noise_temperature` mixed two reference planes** (`models/rf/cascade.py`).
   The antenna and receiver terms were referred to the receiver input and the line
   term to the antenna. All three are now referred to the antenna terminals,

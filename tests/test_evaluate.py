@@ -424,6 +424,14 @@ class TestReliabilityIntegration:
         metrics = evaluate_case(arch, sample_scenario)
         assert "trm_mtbf_hours" not in metrics
 
+    def test_availability_is_that_of_the_array(self, reliability_architecture, sample_scenario):
+        """MTBF / (MTBF + MTTR) with the array's MTBF, not one module's."""
+        m = evaluate_case(reliability_architecture, sample_scenario)
+        mttr = reliability_architecture.reliability.mttr_hours
+        expected = m["array_mtbf_hours"] / (m["array_mtbf_hours"] + mttr)
+        assert m["array_availability"] == pytest.approx(expected, rel=1e-12)
+        assert m["array_mtbf_hours"] < m["trm_mtbf_hours"]
+
     def test_availability_between_0_and_1(self, reliability_architecture, sample_scenario):
         """Availability should be a valid fraction."""
         metrics = evaluate_case(reliability_architecture, sample_scenario)
