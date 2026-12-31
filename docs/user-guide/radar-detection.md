@@ -188,15 +188,21 @@ metrics = model.evaluate(arch, scenario, context={})
 
 Solve for range at which SNR equals required SNR:
 
-Every evaluated case already carries it, scaled from the SNR margin by the
-fourth-power range law:
+Every evaluated case already carries it:
 
 ```python
 metrics = evaluate_case(arch, scenario)
 print(f"Detection range: {metrics['detection_range_m']/1000:.1f} km")
 ```
 
-To solve from radar parameters without building an `Architecture`:
+It is the range at which `snr_margin_db` reaches zero, with rain and atmospheric
+loss recomputed along the way, so it does not depend on the `range_m` you evaluate
+at. With clutter it is an estimate: the margin at `range_m` is scaled by the
+fourth-power law, which clutter does not follow, so evaluate near the range of
+interest. It is 0 for a target that the MTI canceller removes.
+
+To solve from radar parameters without building an `Architecture`, and without
+rain or atmospheric loss:
 
 ```python
 from phased_array_systems.models.radar.equation import compute_detection_range

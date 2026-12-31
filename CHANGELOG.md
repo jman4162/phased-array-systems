@@ -42,6 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`architecture/config.py`). `geometry` other than `"rectangular"` was evaluated as a
   rectangular array, and `n_tx_beams` above 1 scored the same as 1. Both now raise at
   load.
+- **`detection_range_m` ignored that weather loss depends on range, and read 0 below
+  a -40 dB margin** (`models/radar/equation.py`). It scaled the margin by R^4 alone,
+  so the answer depended on the range evaluated: at 10 GHz in 25 mm/h rain one radar
+  read 11.5, 7.1 or 0 km from 20, 50 or 100 km. It is now solved with the loss at each
+  range, and reads 14.4 km from all three. **Results change** with
+  `include_atmos_loss` or `rain_rate_mm_hr` set and no clutter, and wherever the
+  margin was below -40 dB. With clutter the R^4 scaling stays, as an estimate. A
+  target in the MTI null still reads 0.
 - **DOE and Pareto runs dropped `trm.*` and `cooling.*` columns**
   (`trades/runner.py`). `default_architecture_builder` now passes them through, so a
   study can sweep `trm.technology`.

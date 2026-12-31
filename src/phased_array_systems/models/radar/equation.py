@@ -6,6 +6,8 @@ import math
 from functools import lru_cache
 from typing import Any
 
+from scipy.optimize import brentq
+
 from phased_array_systems.architecture import Architecture
 from phased_array_systems.constants import C_LIGHT, K_B, W_TO_DBW
 from phased_array_systems.models.radar.cfar import cfar_loss_db
@@ -47,6 +49,70 @@ def _required_snr(pd: float, pfa: float, swerling: int, n_pulses: int) -> float:
         n_pulses=n_pulses,
         integration="noncoherent",
     )
+
+
+def _propagation_losses(
+    scenario: RadarDetectionScenario, range_m: float
+) -> tuple[float, float, float]:
+    """Grazing angle (deg) and two-way gas and rain losses (dB) at a range."""
+    if scenario.grazing_angle_deg is not None:
+        grazing_angle = scenario.grazing_angle_deg
+    else:
+        grazing_angle = compute_grazing_angle(
+            range_m,
+            scenario.antenna_height_m,
+            scenario.target_height_m,
+        )
+        grazing_angle = max(0.5, min(90.0, grazing_angle))
+
+    atmos_loss = 0.0
+    if scenario.include_atmos_loss:
+        atmos_loss = atmospheric_loss_db(
+            scenario.freq_hz,
+            range_m,
+            elevation_deg=grazing_angle,
+            temperature_c=scenario.temperature_c,
+            humidity_pct=scenario.humidity_pct,
+        )
+
+    rain_loss = 0.0
+    if scenario.rain_rate_mm_hr > 0:
+        rain_loss = rain_attenuation_db(scenario.freq_hz, range_m, scenario.rain_rate_mm_hr)
+
+    return grazing_angle, atmos_loss, rain_loss
+
+
+def _zero_margin_range_m(
+    scenario: RadarDetectionScenario, snr_margin_db: float, propagation_loss_db: float
+) -> float:
+    """Range at which a noise-limited margin reaches zero (m).
+
+    The margin falls as 40 log10(R) and by the growth of the propagation loss.
+    Without propagation loss that is the fourth-root law, in closed form.
+    """
+    estimate_m = float(scenario.range_m * 10.0 ** (snr_margin_db / 40.0))
+    if propagation_loss_db == 0.0:
+        return estimate_m
+
+    def margin_db(log_range: float) -> float:
+        _, atmos_loss, rain_loss = _propagation_losses(scenario, 10.0**log_range)
+        spreading_db = 40.0 * (log_range - math.log10(scenario.range_m))
+        extra_loss_db = atmos_loss + rain_loss - propagation_loss_db
+        return float(snr_margin_db - spreading_db - extra_loss_db)
+
+    # The answer lies between the scenario range and the fourth-root estimate as
+    # long as loss grows with range. Two model details can break that by a
+    # little (the rain path factor beyond 60 km, and the grazing angle changing
+    # formula at 50 km), so widen until the ends bracket it. The spreading term
+    # guarantees that they will.
+    low, high = sorted((math.log10(scenario.range_m), math.log10(estimate_m)))
+    while margin_db(low) < 0.0:
+        low -= 0.1
+    while margin_db(high) > 0.0:
+        high += 0.1
+    if low == high:
+        return estimate_m
+    return float(10.0 ** brentq(margin_db, low, high, xtol=1e-12))
 
 
 class RadarModel:
@@ -191,38 +257,8 @@ class RadarModel:
         range_m = scenario.range_m
         range_db = 10 * math.log10(range_m)
 
-        # Compute grazing angle if not specified
-        if scenario.grazing_angle_deg is not None:
-            grazing_angle = scenario.grazing_angle_deg
-        else:
-            grazing_angle = compute_grazing_angle(
-                range_m,
-                scenario.antenna_height_m,
-                scenario.target_height_m,
-            )
-            grazing_angle = max(0.5, min(90.0, grazing_angle))
-
-        # Propagation losses
-        atmos_loss = 0.0
-        rain_loss = 0.0
-
-        if scenario.include_atmos_loss:
-            atmos_loss = atmospheric_loss_db(
-                scenario.freq_hz,
-                range_m,
-                elevation_deg=grazing_angle,
-                temperature_c=scenario.temperature_c,
-                humidity_pct=scenario.humidity_pct,
-            )
-
-        if scenario.rain_rate_mm_hr > 0:
-            rain_loss = rain_attenuation_db(
-                scenario.freq_hz,
-                range_m,
-                scenario.rain_rate_mm_hr,
-            )
-
-        # Total propagation loss
+        # Grazing angle and propagation losses
+        grazing_angle, atmos_loss, rain_loss = _propagation_losses(scenario, range_m)
         propagation_loss_db = atmos_loss + rain_loss
 
         # Noise convention: rx_noise_temp_k is the ANTENNA temperature.
@@ -519,11 +555,17 @@ class RadarModel:
             integration=scenario.integration_type,
         )
 
-        # Detection range (range where margin = 0)
-        # From radar equation: R^4 proportional to SNR
-        # R_det / R = (SNR_integrated / SNR_required)^(1/4)
-        # In dB: R_det = R * 10^(margin_dB / 40)
-        detection_range_m = range_m * 10 ** (snr_margin_db / 40) if snr_margin_db > -40 else 0.0
+        # Detection range (range where margin = 0). Against noise, solve with the
+        # losses that depend on range. Against clutter the margin does not follow
+        # R^4, since the resolution cell and the clutter return change with range
+        # too, so scaling by R^4 is an estimate. A target the canceller has
+        # removed is not detected at any range.
+        if scenario.clutter_type == "none":
+            detection_range_m = _zero_margin_range_m(scenario, snr_margin_db, propagation_loss_db)
+        elif mti_metrics.get("mti_target_nulled"):
+            detection_range_m = 0.0
+        else:
+            detection_range_m = range_m * 10 ** (snr_margin_db / 40)
 
         metrics: MetricsDict = {
             # Power
